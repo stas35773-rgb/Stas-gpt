@@ -1,14 +1,14 @@
-import { WebView } from 'react-native-webview';
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
-import { GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
+import { WebView } from 'react-native-webview';
 import Markdown from 'react-native-markdown-display';
 import React, { useEffect, useState, useRef } from 'react';
 import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, ActivityIndicator, Image, Modal, KeyboardAvoidingView, Platform, SafeAreaView } from 'react-native';
-import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification } from 'firebase/auth';
+import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import { doc, setDoc, getDoc, collection, addDoc, serverTimestamp, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
 import { Ionicons } from '@expo/vector-icons';
 import { auth, db } from './firebase';
+import * as FileSystem from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Speech from 'expo-speech';
@@ -20,37 +20,13 @@ const API_URL = 'https://stas-gpt.onrender.com';
 
 const translations = {
   en: { 
-    appName: 'Stas GPT', login: 'Login', register: 'Register', email: 'Email', password: 'Password', 
-    signIn: 'Sign In', createAcc: 'Create Account', noAcc: 'No account? Sign up', haveAcc: 'Already have an account? Log in', 
-    ask: 'Ask anything...', newChat: 'New Chat', history: 'History', logout: 'Log out', camera: 'Camera', gallery: 'Gallery', 
-    hello: 'Hello! How can I help you?', settings: 'Settings', language: 'Language', account: 'Account', 
-    verifyTitle: 'Verify Email', verifyText: 'We sent a link to your email.', checkBtn: 'I Verified', 
-    modelTitle: 'Select Model', m_flash: 'Fast answers', m_pro: 'For complex answers', m_smart: 'Even smarter', m_expert: 'For heavy tasks', m_build: 'For app building',
-    persona: 'AI Persona', theme: 'Theme', dark: 'Dark', light: 'Light', 
-    blockedTitle: 'Access Denied', blockedText: 'The administrator has restricted your access.', filePdf: 'File (PDF)', personaPh: 'e.g., Act like a pirate...',
-    error: 'Error', fillFields: 'Fill all fields', accCreated: 'Account created. Check your email.', emailNotVerified: 'Email is not verified yet.'
+    appName: 'Stas GPT', login: 'Login', register: 'Register', email: 'Email', password: 'Password', signIn: 'Sign In', createAcc: 'Create Account', noAcc: 'No account?', haveAcc: 'Already have an account?', ask: 'Ask anything...', newChat: 'New Chat', history: 'History', logout: 'Log out', camera: 'Camera', gallery: 'Gallery', hello: 'Happy New Year! 🎄 How can I help?', settings: 'Settings', language: 'Language', account: 'Account', verifyTitle: 'Verify Email', verifyText: 'We sent a link to your email.', checkBtn: 'I Verified', modelTitle: 'Select Model', m_flash: 'Fast answers', m_pro: 'For complex answers', m_smart: 'Even smarter', m_expert: 'For heavy tasks', m_build: 'For app building', persona: 'AI Persona', theme: 'Theme', dark: 'Dark', light: 'Light', blockedTitle: 'Access Denied', blockedText: 'The administrator has restricted your access to Stas GPT.', filePdf: 'File (PDF)', personaPh: 'e.g., Act like a pirate...', error: 'Error', fillFields: 'Fill all fields', accCreated: 'Account created. Check your email.', emailNotVerified: 'Email is not verified yet.'
   },
   ro: { 
-    appName: 'Stas GPT', login: 'Conectare', register: 'Înregistrare', email: 'Email', password: 'Parolă', 
-    signIn: 'Conectează-te', createAcc: 'Creează cont', noAcc: 'Nu ai cont? Înregistrează-te', haveAcc: 'Ai deja cont? Conectează-te', 
-    ask: 'Întreabă orice...', newChat: 'Chat nou', history: 'Istoric', logout: 'Deconectare', camera: 'Cameră', gallery: 'Galerie', 
-    hello: 'Salut! Cu ce te pot ajuta?', settings: 'Setări', language: 'Limbă', account: 'Cont', 
-    verifyTitle: 'Verifică Emailul', verifyText: 'Am trimis un link pe email.', checkBtn: 'Am Verificat', 
-    modelTitle: 'Alege Modelul', m_flash: 'Răspunsuri rapide', m_pro: 'Complexe', m_smart: 'Deștepte', m_expert: 'Sarcini grele', m_build: 'Aplicații',
-    persona: 'Personalitate AI', theme: 'Temă', dark: 'Dark', light: 'Light', 
-    blockedTitle: 'Acces refuzat', blockedText: 'Administratorul a restricționat accesul dvs.', filePdf: 'Fișier (PDF)', personaPh: 'ex: Comportă-te ca un pirat...',
-    error: 'Eroare', fillFields: 'Completați toate câmpurile', accCreated: 'Cont creat. Verificați e-mailul.', emailNotVerified: 'E-mailul nu este încă verificat.'
+    appName: 'Stas GPT', login: 'Conectare', register: 'Înregistrare', email: 'Email', password: 'Parolă', signIn: 'Conectează-te', createAcc: 'Creează cont', noAcc: 'Nu ai cont?', haveAcc: 'Ai deja cont?', ask: 'Întreabă orice...', newChat: 'Chat nou', history: 'Istoric', logout: 'Deconectare', camera: 'Cameră', gallery: 'Galerie', hello: 'An Nou Fericit! 🎄 Cu ce te pot ajuta?', settings: 'Setări', language: 'Limbă', account: 'Cont', verifyTitle: 'Verifică Emailul', verifyText: 'Am trimis un link pe email.', checkBtn: 'Am Verificat', modelTitle: 'Alege Modelul', m_flash: 'Răspunsuri rapide', m_pro: 'Complexe', m_smart: 'Deștepte', m_expert: 'Sarcini grele', m_build: 'Aplicații', persona: 'Personalitate AI', theme: 'Temă', dark: 'Dark', light: 'Light', blockedTitle: 'Acces refuzat', blockedText: 'Administratorul a restricționat accesul dvs.', filePdf: 'Fișier (PDF)', personaPh: 'ex: Comportă-te ca un pirat...', error: 'Eroare', fillFields: 'Completați toate câmpurile', accCreated: 'Cont creat. Verificați e-mailul.', emailNotVerified: 'E-mailul nu este încă verificat.'
   },
   ru: { 
-    appName: 'Stas GPT', login: 'Вход', register: 'Регистрация', email: 'Почта', password: 'Пароль', 
-    signIn: 'Войти', createAcc: 'Создать аккаунт', noAcc: 'Нет аккаунта? Создать', haveAcc: 'Уже есть аккаунт? Войти', 
-    ask: 'Спросить...', newChat: 'Новый чат', history: 'История', logout: 'Выйти', camera: 'Камера', gallery: 'Галерея', 
-    hello: 'Привет! Чем могу помочь?', settings: 'Настройки', language: 'Язык', account: 'Аккаунт', 
-    verifyTitle: 'Подтвердите почту', verifyText: 'Мы отправили письмо. Перейдите по ссылке.', checkBtn: 'Я подтвердил', 
-    modelTitle: 'Выбор модели', m_flash: 'Быстрые ответы', m_pro: 'Для сложных ответов', m_smart: 'Ещё сложнее', m_expert: 'Для тяжелых задач', m_build: 'Для приложений',
-    persona: 'Характер ИИ', theme: 'Тема', dark: 'Темная', light: 'Светлая', 
-    blockedTitle: 'Вы заблокированы', blockedText: 'Администратор ограничил ваш доступ к Stas GPT.', filePdf: 'Файл (PDF)', personaPh: 'Например: Веди себя как пират...',
-    error: 'Ошибка', fillFields: 'Заполните все поля', accCreated: 'Аккаунт создан. Проверьте почту.', emailNotVerified: 'Почта пока не подтверждена.'
+    appName: 'Stas GPT', login: 'Вход', register: 'Регистрация', email: 'Почта', password: 'Пароль', signIn: 'Войти', createAcc: 'Создать аккаунт', noAcc: 'Нет аккаунта?', haveAcc: 'Уже есть аккаунт?', ask: 'Спросить...', newChat: 'Новый чат', history: 'История', logout: 'Выйти', camera: 'Камера', gallery: 'Галерея', hello: 'С Новым Годом! 🎄 Чем могу помочь?', settings: 'Настройки', language: 'Язык', account: 'Аккаунт', verifyTitle: 'Подтвердите почту', verifyText: 'Мы отправили письмо. Перейдите по ссылке.', checkBtn: 'Я подтвердил', modelTitle: 'Выбор модели', m_flash: 'Быстрые ответы', m_pro: 'Для сложных ответов', m_smart: 'Ещё сложнее', m_expert: 'Для тяжелых задач', m_build: 'Для приложений', persona: 'Характер ИИ', theme: 'Тема', dark: 'Темная', light: 'Светлая', blockedTitle: 'Вы заблокированы', blockedText: 'Администратор ограничил ваш доступ к Stas GPT.', filePdf: 'Файл (PDF)', personaPh: 'Например: Веди себя как пират...', error: 'Ошибка', fillFields: 'Заполните все поля', accCreated: 'Аккаунт создан. Проверьте почту.', emailNotVerified: 'Почта пока не подтверждена.'
   }
 };
 
@@ -83,24 +59,29 @@ export default function App() {
 
   if (loading) return <View style={s.center}><ActivityIndicator color="#fff" size="large" /></View>;
   if (!user) return <AuthScreen lang={lang} setLang={setLang} t={t} />;
-  // Проверяем, зашел ли пользователь через Google
-const isGoogleUser = user.providerData?.some(provider => provider.providerId === 'google.com');
-
-// Если почта не подтверждена И это НЕ Google-аккаунт, тогда показываем экран проверки
-if (!user.emailVerified && !isGoogleUser) {
-  return <VerifyEmailScreen user={user} setUser={setUser} t={t} />;
-}
   
+  const isGoogleUser = user.providerData?.some(provider => provider.providerId === 'google.com');
+  if (!user.emailVerified && !isGoogleUser) {
+    return <VerifyEmailScreen user={user} setUser={setUser} t={t} />;
+  }
+
   if (isBlocked) {
     return (
-      <View style={s.center}>
+      <View style={[s.center, theme === 'light' && { backgroundColor: '#F1FAEE' }]}>
         <Ionicons name="ban" size={80} color="#f87171" />
-        <Text style={{ color: '#fff', fontSize: 24, fontWeight: 'bold', marginTop: 20 }}>Вы заблокированы</Text>
-        <TouchableOpacity onPress={() => signOut(auth)} style={[s.mainBtn, { marginTop: 30, width: 200 }]}><Text style={s.btnText}>Выйти</Text></TouchableOpacity>
+        <Text style={{ color: theme === 'light' ? '#000' : '#fff', fontSize: 24, fontWeight: 'bold', marginTop: 20, textAlign: 'center' }}>
+          {t.blockedTitle}
+        </Text>
+        <Text style={{ color: '#888', marginTop: 10, textAlign: 'center', paddingHorizontal: 30 }}>
+          {t.blockedText}
+        </Text>
+        <TouchableOpacity onPress={() => signOut(auth)} style={[s.mainBtn, { marginTop: 30, width: 200 }]}>
+          <Text style={s.btnText}>{t.logout}</Text>
+        </TouchableOpacity>
       </View>
     );
   }
-  
+
   return <ChatScreen user={user} lang={lang} setLang={setLang} t={t} theme={theme} setTheme={setTheme} />;
 }
 
@@ -119,9 +100,7 @@ function VerifyEmailScreen({ user, setUser, t }) {
     <View style={[s.center, { padding: 30 }]}>
       <Ionicons name="mail-unread-outline" size={80} color="#fbbf24" />
       <Text style={{ color: '#fff', fontSize: 24, fontWeight: 'bold', marginTop: 20, textAlign: 'center' }}>{t.verifyTitle}</Text>
-      <Text style={{ color: '#888', fontSize: 16, marginTop: 10, textAlign: 'center', marginBottom: 30 }}>
-        {t.verifyText} ({user.email})
-      </Text>
+      <Text style={{ color: '#888', fontSize: 16, marginTop: 10, textAlign: 'center', marginBottom: 30 }}>{t.verifyText} ({user.email})</Text>
       <TouchableOpacity style={[s.mainBtn, { width: '100%' }]} onPress={checkVerification} disabled={checking}>
         <Text style={s.btnText}>{checking ? '...' : t.checkBtn}</Text>
       </TouchableOpacity>
@@ -136,32 +115,35 @@ function AuthScreen({ lang, setLang, t }) {
   const [email, setEmail] = useState('');
   const [pass, setPass] = useState('');
   const [mode, setMode] = useState('register');
-  const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
-  clientId: '317537424062-9dadian41dm35nj4qrjq79tj6defji0h.apps.googleusercontent.com',
-});
 
-useEffect(() => {
-  if (response?.type === 'success') {
-    const { id_token } = response.params;
-    const credential = GoogleAuthProvider.credential(id_token);
-    signInWithCredential(auth, credential).catch((error) => {
-      Alert.alert('Ошибка Google', error.message);
-    });
-  }
-}, [response]);
-  const handleAuth = async () => {
-  if (!email || !pass) return Alert.alert(t.error, t.fillFields);
-  try {
-    if (mode === 'register') {
-      const userCred = await createUserWithEmailAndPassword(auth, email, pass);
-      await setDoc(doc(db, "users", userCred.user.uid), { email: email, role: "user", blocked: false, createdAt: new Date().toISOString() });
-      await sendEmailVerification(userCred.user);
-      Alert.alert('✅', t.accCreated);
-    } else {
-      await signInWithEmailAndPassword(auth, email, pass);
+  const [request, response, promptAsync] = Google.useIdTokenAuthRequest({
+    clientId: '317537424062-9dadian41dm35nj4qrjq79tj6defji0h.apps.googleusercontent.com',
+  });
+
+  useEffect(() => {
+    if (response?.type === 'success') {
+      const { id_token } = response.params;
+      const credential = GoogleAuthProvider.credential(id_token);
+      signInWithCredential(auth, credential).catch((error) => {
+        Alert.alert('Error Google', error.message);
+      });
     }
-  } catch (e) { Alert.alert(t.error, e.message); }
-};
+  }, [response]);
+
+  const handleAuth = async () => {
+    if (!email || !pass) return Alert.alert(t.error, t.fillFields);
+    try {
+      if (mode === 'register') {
+        const userCred = await createUserWithEmailAndPassword(auth, email, pass);
+        await setDoc(doc(db, "users", userCred.user.uid), { email: email, role: "user", blocked: false, createdAt: new Date().toISOString() });
+        await sendEmailVerification(userCred.user);
+        Alert.alert('✅', t.accCreated);
+      } else {
+        await signInWithEmailAndPassword(auth, email, pass);
+      }
+    } catch (e) { Alert.alert(t.error, e.message); }
+  };
+
   return (
     <View style={s.authContainer}>
       <View style={s.langTopRow}>
@@ -171,20 +153,24 @@ useEffect(() => {
       </View>
       <Text style={s.titleLogo}>{t.appName}</Text>
       <Text style={s.subtitle}>{mode === 'register' ? t.register : t.login}</Text>
-      <TextInput style={s.input} placeholder={t.email} placeholderTextColor="#666" value={email} onChangeText={setEmail} autoCapitalize="none" />
+      <TextInput style={s.input} placeholder={t.email} placeholderTextColor="#666" value={email} onChangeText={setEmail} autoCapitalize="none" keyboardType="email-address" />
       <TextInput style={s.input} placeholder={t.password} placeholderTextColor="#666" value={pass} onChangeText={setPass} secureTextEntry />
       <TouchableOpacity style={s.mainBtn} onPress={handleAuth}><Text style={s.btnText}>{mode === 'register' ? t.createAcc : t.signIn}</Text></TouchableOpacity>
-     <TouchableOpacity 
-  style={[s.mainBtn, { backgroundColor: '#fff', borderWidth: 1, borderColor: '#ccc', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 15 }]} 
-  onPress={() => promptAsync()}
->
-  <Ionicons name="logo-google" size={20} color="#db4437" style={{ marginRight: 10 }} />
-  <Text style={{ color: '#000', fontWeight: 'bold', fontSize: 16 }}>Войти через Google</Text>
-</TouchableOpacity>
-      <TouchableOpacity onPress={() => setMode(mode === 'register' ? 'login' : 'register')}><Text style={s.linkText}>{mode === 'register' ? t.haveAcc : t.noAcc}</Text></TouchableOpacity>
+      
+      <TouchableOpacity 
+        style={[s.mainBtn, { backgroundColor: '#fff', borderWidth: 1, borderColor: '#ccc', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 15 }]} 
+        onPress={() => promptAsync()}
+      >
+        <Ionicons name="logo-google" size={20} color="#db4437" style={{ marginRight: 10 }} />
+        <Text style={{ color: '#000', fontWeight: 'bold', fontSize: 16 }}>Google</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity onPress={() => setMode(mode === 'register' ? 'login' : 'register')}>
+        <Text style={s.linkText}>{mode === 'register' ? t.haveAcc : t.noAcc}</Text>
+      </TouchableOpacity>
     </View>
   );
-  }
+}
 const MathJaxRenderer = ({ text, isLight }) => {
   const html = `
     <html>
@@ -216,7 +202,7 @@ const MathJaxRenderer = ({ text, isLight }) => {
     />
   );
 };
-// Компонент для эффекта печатающегося текста
+
 const TypewriterText = ({ text, theme, isSpeaking, onSpeak }) => {
   const [displayedText, setDisplayedText] = useState(text);
   const isLight = theme === 'light';
@@ -229,7 +215,7 @@ const TypewriterText = ({ text, theme, isSpeaking, onSpeak }) => {
       setDisplayedText(text.substring(0, i));
       i++;
       if (i > text.length) clearInterval(interval);
-    }, 10); // Скорость печати
+    }, 10); 
     return () => clearInterval(interval);
   }, [text]);
 
@@ -255,23 +241,23 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
   const [showSidebar, setShowSidebar] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   
-  const [selectedModel, setSelectedModel] = useState('liquidai/lfm3-1.7b:free'); 
+  const [selectedModel, setSelectedModel] = useState('gemini-1.5-flash'); 
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [image, setImage] = useState(null);
-  const [files, setFiles] = useState([]); // Для PDF
-  const [persona, setPersona] = useState(''); // Системный промпт
+  const [files, setFiles] = useState([]);
+  const [persona, setPersona] = useState('');
   
   const [showAttachmentMenu, setShowAttachmentMenu] = useState(false);
   const [showModelMenu, setShowModelMenu] = useState(false);
   const [isRecording, setIsRecording] = useState(false);
   const [recording, setRecording] = useState(null);
   const [announcement, setAnnouncement] = useState(null);
-  const [speakingId, setSpeakingId] = useState(null); // Для TTS
+  const [speakingId, setSpeakingId] = useState(null);
 
   const scrollRef = useRef();
 
-  // Загрузка/Сохранение истории
+  // Загрузка истории при старте
   useEffect(() => {
     const loadChats = async () => {
       try {
@@ -285,6 +271,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
     loadChats();
   }, [user.uid]);
 
+  // Сохранение истории
   useEffect(() => {
     const saveChats = async () => {
       try { await AsyncStorage.setItem(`@chats_${user.uid}`, JSON.stringify(chats)); } 
@@ -295,25 +282,23 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
 
   // Загрузка объявлений
   useEffect(() => {
-    const fetchAnnouncement = async () => {
-      try {
-        const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(1));
-        const snap = await getDocs(q);
-        if (!snap.empty) setAnnouncement(snap.docs[0].data().text);
-      } catch (e) { console.log("Ошибка загрузки объявления:", e); }
-    };
-    fetchAnnouncement();
+    const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(1));
+    const unsubscribe = onSnapshot(q, (snap) => {
+      if (!snap.empty) setAnnouncement(snap.docs[0].data().text);
+    }, (error) => console.log("Ошибка загрузки объявления:", error));
+
+    return () => unsubscribe();
   }, []);
 
   const activeChat = chats.find(c => c.id === activeChatId);
   const messages = activeChat ? activeChat.messages : [];
   
   const models = [
-    { id: 'liquidai/lfm3-1.7b:free', name: 'StasGPT-flash', desc: t.m_flash, badge: 'Fast' },
-    { id: 'google/gemma-4-26b-a4b-it:free', name: 'StasGPT-pro', desc: t.m_pro, badge: 'Pro' },
-    { id: 'nvidia/nemotron-3.5-super-vl:free', name: 'StasGPT-smart', desc: t.m_smart, badge: 'Smart' },
-    { id: 'nvidia/nemotron-3-ultra-550b-a55b:free', name: 'StasGPT-expert', desc: t.m_expert, badge: 'Expert' },
-    { id: 'google/gemma-4-26b-a4b-it:free', name: 'StasGPT-build', desc: t.m_build, badge: 'Build' },
+    { id: 'gemini-1.5-flash', name: 'StasGPT-flash', desc: t.m_flash, badge: 'Fast' },
+    { id: 'gemini-1.5-pro', name: 'StasGPT-pro', desc: t.m_pro, badge: 'Pro' },
+    { id: 'gemini-1.5-pro', name: 'StasGPT-smart', desc: t.m_smart, badge: 'Smart' },
+    { id: 'gemini-1.5-pro', name: 'StasGPT-expert', desc: t.m_expert, badge: 'Expert' },
+    { id: 'gemini-1.5-pro', name: 'StasGPT-build', desc: t.m_build, badge: 'Build' },
   ];
 
   const createNewChat = () => {
@@ -327,12 +312,10 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
     setChats(prev => prev.map(c => c.id === chatId ? { ...c, isPinned: !c.isPinned } : c));
   };
 
-  // Сортировка чатов (закрепленные сверху)
   const sortedChats = [...chats].sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0));
 
   const updateMessages = (newMessages) => setChats(prev => prev.map(c => c.id === activeChatId ? { ...c, messages: newMessages } : c));
 
-  // Выбор файла (PDF)
   const pickDocument = async () => {
     setShowAttachmentMenu(false);
     try {
@@ -351,7 +334,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
         await Audio.setAudioModeAsync({ allowsRecordingIOS: true, playsInSilentModeIOS: true });
         const { recording } = await Audio.Recording.createAsync(Audio.RecordingOptionsPresets.HIGH_QUALITY);
         setRecording(recording); setIsRecording(true);
-      }
+      } else { Alert.alert('Error', 'Mic permission denied'); }
     } catch (err) { console.error(err); }
   };
 
@@ -397,7 +380,6 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
         body: JSON.stringify({ 
           message: userMsg || "Analyze", 
           images: currentImage ? [currentImage] : [], 
-          model: selectedModel, 
           modelString: selectedModel, 
           history: messages, 
           userId: user.uid,
@@ -418,11 +400,11 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
 
   const currentModelObj = models.find(m => m.id === selectedModel) || models[1];
   const isLight = theme === 'light';
-  return (
-    <SafeAreaView style={[{ flex: 1 }, isLight ? { backgroundColor: '#fff' } : { backgroundColor: '#121212' }]}>
+    return (
+    <SafeAreaView style={[{ flex: 1 }, isLight ? { backgroundColor: '#F1FAEE' } : { backgroundColor: '#0B132B' }]}>
       
       {/* ШАПКА */}
-      <View style={[s.header, isLight && { backgroundColor: '#f2f2f7' }]}>
+      <View style={[s.header, isLight && { backgroundColor: '#FFFFFF' }]}>
         <TouchableOpacity style={s.headerBtn} onPress={() => setShowSidebar(true)}>
           <Ionicons name="menu" size={28} color={isLight ? '#000' : '#fff'} />
         </TouchableOpacity>
@@ -442,95 +424,108 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
       {/* ЧАТ */}
       <ScrollView ref={scrollRef} style={s.chatArea} contentContainerStyle={{paddingBottom: 20, paddingTop: 10}}>
         {messages.map((m, i) => (
-          <View key={i} style={[s.messageWrapper, m.user ? s.userWrapper : s.botWrapper]}>
+          <View key={i} style={[
+            s.messageWrapper, 
+            m.user ? s.userWrapper : s.botWrapper,
+            isLight && m.user && { backgroundColor: '#C1121F' } // Красный фон для светлой темы
+          ]}>
             {m.image && <Image source={{ uri: `data:image/jpeg;base64,${m.image}` }} style={s.msgImage} />}
             
             {m.user ? (
-  <Text selectable={true} style={{ fontSize: 16, lineHeight: 22, color: isLight ? '#000' : '#fff' }}>
-    {m.text}
-  </Text>
-) : (
-  <View style={{ width: '100%' }}>
-    {m.text.includes('$') ? (
-       <MathJaxRenderer text={m.text} isLight={isLight} />
-    ) : (
-       <Markdown style={isLight ? markdownStylesLight : markdownStylesDark}>
-         {m.text}
-       </Markdown>
-    )}
-  </View>
-)}
+              <Text selectable={true} style={{ fontSize: 16, lineHeight: 22, color: '#fff' }}>
+                {m.text}
+              </Text>
+            ) : (
+              <View style={{ width: '100%' }}>
+                {m.text.includes('$') ? (
+                   <MathJaxRenderer text={m.text} isLight={isLight} />
+                ) : (
+                   <TypewriterText 
+                     text={m.text} 
+                     theme={theme} 
+                     isSpeaking={speakingId === i} 
+                     onSpeak={() => speakText(m.text, i)} 
+                   />
+                )}
+              </View>
+            )}
           </View>
         ))}
-        {isLoading && <ActivityIndicator color="#888" style={{ marginTop: 10, alignSelf: 'flex-start', marginLeft: 20 }} />}
+        {isLoading && <ActivityIndicator color="#E63946" style={{ marginTop: 10, alignSelf: 'flex-start', marginLeft: 20 }} />}
       </ScrollView>
 
       {/* ПАНЕЛЬ ВВОДА */}
-<View style={[s.inputContainer, isLight && { backgroundColor: '#fff' }]}>
-  
-  {/* Превью картинки */}
-  {image && (
-    <View style={s.previewContainer}>
-      <Image source={{ uri: `data:image/jpeg;base64,${image}` }} style={s.previewImage} />
-      <TouchableOpacity onPress={() => setImage(null)} style={s.removeImageBtn}><Ionicons name="close" size={14} color="#fff" /></TouchableOpacity>
-    </View>
-  )}
+      <View style={[s.inputContainer, isLight && { backgroundColor: '#F1FAEE' }]}>
+        
+        {/* Превью картинки */}
+        {image && (
+          <View style={s.previewContainer}>
+            <Image source={{ uri: `data:image/jpeg;base64,${image}` }} style={s.previewImage} />
+            <TouchableOpacity onPress={() => setImage(null)} style={s.removeImageBtn}><Ionicons name="close" size={14} color="#fff" /></TouchableOpacity>
+          </View>
+        )}
 
-  {/* Превью файлов */}
-  {files.length > 0 && files.map((f, idx) => (
-    <View key={idx} style={[s.previewContainer, { flexDirection: 'row', alignItems: 'center', backgroundColor: isLight ? '#e5e5ea' : '#1c1c1e', padding: 8, borderRadius: 10, marginBottom: 5 }]}>
-       <Ionicons name="document-text" size={20} color={isLight ? '#000' : '#3b82f6'} />
-       <Text style={{ color: isLight ? '#000' : '#fff', marginLeft: 8, flex: 1 }} numberOfLines={1}>{f.name}</Text>
-       <TouchableOpacity onPress={() => setFiles(prev => prev.filter((_, i) => i !== idx))}><Ionicons name="close" size={20} color="#f87171" /></TouchableOpacity>
-    </View>
-  ))}
+        {/* Превью файлов */}
+        {files.length > 0 && files.map((f, idx) => (
+          <View key={idx} style={[s.previewContainer, { flexDirection: 'row', alignItems: 'center', backgroundColor: isLight ? '#E5E5EA' : '#1C2541', padding: 8, borderRadius: 10, marginBottom: 5 }]}>
+             <Ionicons name="document-text" size={20} color={isLight ? '#000' : '#3b82f6'} />
+             <Text style={{ color: isLight ? '#000' : '#fff', marginLeft: 8, flex: 1 }} numberOfLines={1}>{f.name}</Text>
+             <TouchableOpacity onPress={() => setFiles(prev => prev.filter((_, i) => i !== idx))}><Ionicons name="close" size={20} color="#f87171" /></TouchableOpacity>
+          </View>
+        ))}
 
-  <View style={[s.inputRow, isLight && { backgroundColor: '#f2f2f7' }]}>
-    
-    {/* Кнопка Плюс */}
-    <TouchableOpacity style={[s.iconBtnSquare, isLight && { backgroundColor: '#e5e5ea' }]} onPress={() => setShowAttachmentMenu(true)}>
-      <Ionicons name="add" size={24} color={isLight ? '#000' : '#fff'} />
-    </TouchableOpacity>
-    
-    {/* Поле ввода текста */}
-    <TextInput 
-      style={[s.textInput, isLight && { color: '#000' }]} 
-      value={input} 
-      onChangeText={setInput} 
-      placeholder={t.ask} 
-      placeholderTextColor="#888" 
-      multiline 
-    />
-    
-    {/* Кнопка выбора модели */}
-    <TouchableOpacity style={[s.modelSelectorBtn, isLight && { backgroundColor: '#e5e5ea' }]} onPress={() => setShowModelMenu(true)}>
-      <Ionicons name="flash" size={14} color={isLight ? '#000' : '#3b82f6'} />
-      <Text style={[s.modelSelectorText, isLight && { color: '#000' }]} numberOfLines={1}>
-        {currentModelObj.name.split('-')[1] || currentModelObj.name}
-      </Text>
-      <Ionicons name="chevron-down" size={10} color={isLight ? '#000' : '#888'} />
-    </TouchableOpacity>
-    
-    {/* Кнопка Микрофона */}
-    <TouchableOpacity style={[s.iconBtnPlain, isRecording && { backgroundColor: '#f87171', borderRadius: 19 }]} onPress={isRecording ? stopRecording : startRecording}>
-      <Ionicons name={isRecording ? "stop" : "mic-outline"} size={24} color={isLight ? '#000' : '#fff'} />
-    </TouchableOpacity>
-    
-    {/* Кнопка Отправить */}
-    <TouchableOpacity style={[s.sendBtnCircle, isLight && { backgroundColor: '#000' }, (!input.trim() && !image && files.length === 0) && {opacity: 0.5}]} onPress={send} disabled={isLoading || (!input.trim() && !image && files.length === 0)}>
-      <Ionicons name="arrow-up" size={20} color={isLight ? '#fff' : '#000'} />
-    </TouchableOpacity>
-  </View>
-</View>
+        <View style={[s.inputRow, isLight && { backgroundColor: '#FFFFFF' }]}>
+          <TouchableOpacity style={[s.iconBtnSquare, isLight && { backgroundColor: '#E5E5EA' }]} onPress={() => setShowAttachmentMenu(true)}>
+            <Ionicons name="add" size={24} color={isLight ? '#000' : '#fff'} />
+          </TouchableOpacity>
+          
+          <TextInput 
+            style={[s.textInput, isLight && { color: '#000' }]} 
+            value={input} 
+            onChangeText={setInput} 
+            placeholder={t.ask} 
+            placeholderTextColor="#888" 
+            multiline 
+          />
+          
+          <TouchableOpacity style={[s.modelSelectorBtn, isLight && { backgroundColor: '#E5E5EA' }]} onPress={() => setShowModelMenu(true)}>
+            <Ionicons name="snow" size={14} color={isLight ? '#000' : '#fff'} />
+            <Text style={[s.modelSelectorText, isLight && { color: '#000' }]} numberOfLines={1}>
+              {currentModelObj.name.split('-')[1] || currentModelObj.name}
+            </Text>
+            <Ionicons name="chevron-down" size={10} color={isLight ? '#000' : '#888'} />
+          </TouchableOpacity>
+          
+          <TouchableOpacity style={[s.iconBtnPlain, isRecording && { backgroundColor: '#f87171', borderRadius: 19 }]} onPress={isRecording ? stopRecording : startRecording}>
+            <Ionicons name={isRecording ? "stop" : "mic-outline"} size={24} color={isLight ? '#000' : '#fff'} />
+          </TouchableOpacity>
+          
+          <TouchableOpacity style={[s.sendBtnCircle, isLight && { backgroundColor: '#C1121F' }, (!input.trim() && !image && files.length === 0) && {opacity: 0.5}]} onPress={send} disabled={isLoading || (!input.trim() && !image && files.length === 0)}>
+            <Ionicons name="arrow-up" size={20} color="#fff" />
+          </TouchableOpacity>
+        </View>
+      </View>
 
       {/* БОКОВОЕ МЕНЮ (ИСТОРИЯ) */}
       <Modal visible={showSidebar} transparent animationType="fade">
         <View style={s.sidebarOverlay}>
-          <View style={[s.sidebarContent, isLight && { backgroundColor: '#fff' }]}>
+          <View style={[s.sidebarContent, isLight && { backgroundColor: '#FFFFFF' }]}>
             
             <View style={s.sidebarHeader}>
               <Text style={[s.sidebarTitle, isLight && { color: '#000' }]}>{t.history}</Text>
               <TouchableOpacity onPress={() => setShowSidebar(false)}><Ionicons name="close" size={24} color={isLight ? '#000' : '#fff'} /></TouchableOpacity>
+            </View>
+
+            {/* НОВОГОДНИЙ БАННЕР С ДЕДОМ МОРОЗОМ */}
+            <View style={{ 
+              flexDirection: 'row', alignItems: 'center', justifyContent: 'center', 
+              backgroundColor: isLight ? 'rgba(230, 57, 70, 0.1)' : 'rgba(230, 57, 70, 0.2)', 
+              paddingVertical: 8, borderRadius: 10, marginBottom: 15, marginTop: 5, gap: 8
+            }}>
+              <Text style={{ fontSize: 30 }}>🎅</Text>
+              <Text style={{ color: '#E63946', fontWeight: 'bold', fontSize: 14 }}>
+                {lang === 'ru' ? 'С Новым Годом!' : lang === 'ro' ? 'An Nou Fericit!' : 'Happy New Year!'}
+              </Text>
             </View>
 
             <TouchableOpacity style={s.newChatBtn} onPress={createNewChat}>
@@ -540,7 +535,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
 
             <ScrollView style={{flex: 1}}>
               {sortedChats.map(chat => (
-                <View key={chat.id} style={[s.historyItem, activeChatId === chat.id && (isLight ? {backgroundColor: '#e5e5ea'} : s.historyItemActive)]}>
+                <View key={chat.id} style={[s.historyItem, activeChatId === chat.id && (isLight ? {backgroundColor: '#E5E5EA'} : s.historyItemActive)]}>
                   <TouchableOpacity style={{flex: 1, flexDirection: 'row', alignItems: 'center'}} onPress={() => { setActiveChatId(chat.id); setShowSidebar(false); }}>
                     <Ionicons name="chatbubble-outline" size={18} color={isLight ? '#000' : '#888'} style={{marginRight: 10}} />
                     <Text style={[s.historyText, isLight && { color: '#000' }]} numberOfLines={1}>{chat.title}</Text>
@@ -571,13 +566,12 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
       {/* НАСТРОЙКИ */}
       <Modal visible={showSettings} transparent animationType="slide">
         <View style={s.bottomSheetOverlay}>
-          <View style={[s.bottomSheetContainer, isLight && { backgroundColor: '#fff' }]}>
+          <View style={[s.bottomSheetContainer, isLight && { backgroundColor: '#FFFFFF' }]}>
             <View style={s.sheetHeader}>
               <Text style={[s.sheetTitle, isLight && { color: '#000' }]}>{t.settings}</Text>
               <TouchableOpacity onPress={() => setShowSettings(false)}><Ionicons name="close" size={26} color={isLight ? '#000' : '#fff'} /></TouchableOpacity>
             </View>
 
-            {/* Язык */}
             <Text style={s.settingsLabel}>{t.language}</Text>
             <View style={s.langRow}>
               {['en', 'ro', 'ru'].map(l => (
@@ -587,7 +581,6 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
               ))}
             </View>
 
-            {/* Тема */}
             <Text style={s.settingsLabel}>{t.theme}</Text>
             <View style={s.langRow}>
               <TouchableOpacity style={[s.langBtn, theme === 'dark' && s.langBtnActive]} onPress={() => setTheme('dark')}>
@@ -598,11 +591,10 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
               </TouchableOpacity>
             </View>
 
-            {/* Персонализация */}
             <Text style={s.settingsLabel}>{t.persona}</Text>
             <TextInput 
-              style={[s.announcementInput, { backgroundColor: isLight ? '#f2f2f7' : '#0f1115', color: isLight ? '#000' : '#fff' }]} 
-              placeholder="Например: Веди себя как пират..." 
+              style={[s.announcementInput, { backgroundColor: isLight ? '#F1FAEE' : '#0B132B', color: isLight ? '#000' : '#fff' }]} 
+              placeholder={t.personaPh} 
               placeholderTextColor="#888" 
               value={persona} 
               onChangeText={setPersona} 
@@ -621,12 +613,12 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
       {/* ВЫБОР МОДЕЛИ */}
       <Modal visible={showModelMenu} transparent animationType="slide">
         <View style={s.bottomSheetOverlay}>
-          <View style={[s.bottomSheetContainer, isLight && { backgroundColor: '#fff' }]}>
+          <View style={[s.bottomSheetContainer, isLight && { backgroundColor: '#FFFFFF' }]}>
             <View style={s.sheetHeader}>
               <Text style={[s.sheetTitle, isLight && { color: '#000' }]}>{t.modelTitle}</Text>
               <TouchableOpacity onPress={() => setShowModelMenu(false)}><Ionicons name="close" size={26} color={isLight ? '#000' : '#fff'} /></TouchableOpacity>
             </View>
-            <View style={[s.sheetList, isLight && { backgroundColor: '#f2f2f7' }]}>
+            <View style={[s.sheetList, isLight && { backgroundColor: '#F1FAEE' }]}>
               {models.map((m, index) => (
                 <TouchableOpacity key={m.id} style={[s.sheetItem, index !== models.length - 1 && s.borderBottom]} onPress={() => { setSelectedModel(m.id); setShowModelMenu(false); }}>
                   <View style={{flex: 1}}>
@@ -647,7 +639,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
       {/* ВЛОЖЕНИЯ */}
       <Modal visible={showAttachmentMenu} transparent animationType="fade">
         <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={() => setShowAttachmentMenu(false)}>
-          <View style={[s.floatingMenuLeft, isLight && { backgroundColor: '#fff' }]}>
+          <View style={[s.floatingMenuLeft, isLight && { backgroundColor: '#FFFFFF' }]}>
             <TouchableOpacity style={s.menuItem} onPress={() => pickImage(true)}>
               <Ionicons name="camera-outline" size={22} color={isLight ? '#000' : '#fff'} style={s.menuIcon} />
               <Text style={[s.menuItemText, isLight && { color: '#000' }]}>{t.camera}</Text>
@@ -658,7 +650,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
             </TouchableOpacity>
             <TouchableOpacity style={s.menuItem} onPress={pickDocument}>
               <Ionicons name="document-text-outline" size={22} color={isLight ? '#000' : '#fff'} style={s.menuIcon} />
-              <Text style={[s.menuItemText, isLight && { color: '#000' }]}>Файл (PDF)</Text>
+              <Text style={[s.menuItemText, isLight && { color: '#000' }]}>{t.filePdf}</Text>
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
@@ -667,18 +659,16 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
     </SafeAreaView>
   );
 }
+
 const markdownStylesDark = {
-  image: { width: 250, height: 250, borderRadius: 10, marginTop: 10 },
   body: { color: '#fff', fontSize: 16, lineHeight: 24 },
   strong: { fontWeight: 'bold', color: '#fff' },
   em: { fontStyle: 'italic', color: '#fff' },
-  paragraph: { marginTop: 0, marginBottom: 12, flexWrap: 'wrap' }, // Увеличили отступ между абзацами
+  paragraph: { marginTop: 0, marginBottom: 12, flexWrap: 'wrap' },
   link: { color: '#60a5fa' },
-  code_inline: { backgroundColor: '#2c2c2e', color: '#f87171', paddingHorizontal: 4, borderRadius: 4 },
-  code_block: { backgroundColor: '#1c1c1e', padding: 10, borderRadius: 8, color: '#fff' },
-  fence: { backgroundColor: '#1c1c1e', padding: 10, borderRadius: 8, color: '#fff' },
-  
-  // НОВЫЕ СТИЛИ ДЛЯ СПИСКОВ:
+  code_inline: { backgroundColor: '#1C2541', color: '#f87171', paddingHorizontal: 4, borderRadius: 4 },
+  code_block: { backgroundColor: '#1C2541', padding: 10, borderRadius: 8, color: '#fff' },
+  fence: { backgroundColor: '#1C2541', padding: 10, borderRadius: 8, color: '#fff' },
   bullet_list: { marginVertical: 8 },
   ordered_list: { marginVertical: 8 },
   list_item: { marginBottom: 8, flexDirection: 'row', justifyContent: 'flex-start' },
@@ -687,17 +677,14 @@ const markdownStylesDark = {
 };
 
 const markdownStylesLight = {
-  image: { width: 250, height: 250, borderRadius: 10, marginTop: 10 },
   body: { color: '#000', fontSize: 16, lineHeight: 24 },
   strong: { fontWeight: 'bold', color: '#000' },
   em: { fontStyle: 'italic', color: '#000' },
-  paragraph: { marginTop: 0, marginBottom: 12, flexWrap: 'wrap' }, // Увеличили отступ между абзацами
+  paragraph: { marginTop: 0, marginBottom: 12, flexWrap: 'wrap' },
   link: { color: '#2563eb' },
-  code_inline: { backgroundColor: '#e5e5ea', color: '#c026d3', paddingHorizontal: 4, borderRadius: 4 },
-  code_block: { backgroundColor: '#f2f2f7', padding: 10, borderRadius: 8, color: '#000' },
-  fence: { backgroundColor: '#f2f2f7', padding: 10, borderRadius: 8, color: '#000' },
-  
-  // НОВЫЕ СТИЛИ ДЛЯ СПИСКОВ:
+  code_inline: { backgroundColor: '#E5E5EA', color: '#c026d3', paddingHorizontal: 4, borderRadius: 4 },
+  code_block: { backgroundColor: '#E5E5EA', padding: 10, borderRadius: 8, color: '#000' },
+  fence: { backgroundColor: '#E5E5EA', padding: 10, borderRadius: 8, color: '#000' },
   bullet_list: { marginVertical: 8 },
   ordered_list: { marginVertical: 8 },
   list_item: { marginBottom: 8, flexDirection: 'row', justifyContent: 'flex-start' },
@@ -706,52 +693,58 @@ const markdownStylesLight = {
 };
 
 const s = StyleSheet.create({
-  center: { flex: 1, backgroundColor: '#121212', justifyContent: 'center', alignItems: 'center' },
-  authContainer: { flex: 1, backgroundColor: '#121212', justifyContent: 'center', padding: 24 },
+  center: { flex: 1, backgroundColor: '#0B132B', justifyContent: 'center', alignItems: 'center' },
+  authContainer: { flex: 1, backgroundColor: '#0B132B', justifyContent: 'center', padding: 24 },
   langTopRow: { flexDirection: 'row', gap: 15, position: 'absolute', top: 60, right: 24 },
   langText: { color: '#666', fontSize: 16, fontWeight: 'bold' }, langActive: { color: '#fff' },
   titleLogo: { color: '#fff', fontSize: 36, fontWeight: 'bold', textAlign: 'center', marginBottom: 8 },
   subtitle: { color: '#888', fontSize: 18, textAlign: 'center', marginBottom: 32 },
-  input: { backgroundColor: '#1c1c1e', color: '#fff', padding: 16, borderRadius: 16, marginBottom: 12, fontSize: 16 },
-  mainBtn: { backgroundColor: '#fff', padding: 16, borderRadius: 16, alignItems: 'center', marginTop: 8 },
-  btnText: { color: '#000', fontWeight: 'bold', fontSize: 16 }, linkText: { color: '#888', textAlign: 'center', marginTop: 20, fontSize: 14 },
-  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 15, paddingHorizontal: 15, backgroundColor: '#121212' },
+  input: { backgroundColor: '#1C2541', color: '#fff', padding: 16, borderRadius: 16, marginBottom: 12, fontSize: 16 },
+  mainBtn: { backgroundColor: '#E63946', padding: 16, borderRadius: 16, alignItems: 'center', marginTop: 8 },
+  btnText: { color: '#fff', fontWeight: 'bold', fontSize: 16 }, linkText: { color: '#E63946', textAlign: 'center', marginTop: 20, fontSize: 14 },
+  
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 15, paddingHorizontal: 15, backgroundColor: '#0B132B' },
   headerBtn: { padding: 5 }, headerCenter: { flex: 1, alignItems: 'center', paddingHorizontal: 10 },
   headerTitle: { color: '#fff', fontSize: 18, fontWeight: '600' },
   chatArea: { flex: 1, paddingHorizontal: 15 },
   messageWrapper: { padding: 14, marginVertical: 4, maxWidth: '85%' },
-  userWrapper: { backgroundColor: '#1c1c1e', alignSelf: 'flex-end', borderRadius: 20, borderBottomRightRadius: 4 },
+  
+  userWrapper: { backgroundColor: '#C1121F', alignSelf: 'flex-end', borderRadius: 20, borderBottomRightRadius: 4 },
   botWrapper: { backgroundColor: 'transparent', alignSelf: 'flex-start', paddingHorizontal: 5 },
   userText: { color: '#fff', fontSize: 16, lineHeight: 22 },
   msgImage: { width: 220, height: 220, borderRadius: 12, marginBottom: 8 },
-  inputContainer: { paddingHorizontal: 12, paddingBottom: Platform.OS === 'ios' ? 10 : 25, paddingTop: 10, backgroundColor: '#121212' },
-  inputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#1c1c1e', borderRadius: 30, padding: 6, gap: 6 },
-  iconBtnSquare: { width: 38, height: 38, borderRadius: 12, backgroundColor: '#2c2c2e', justifyContent: 'center', alignItems: 'center' },
+  
+  inputContainer: { paddingHorizontal: 12, paddingBottom: Platform.OS === 'ios' ? 10 : 25, paddingTop: 10, backgroundColor: '#0B132B' },
+  inputRow: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#1C2541', borderRadius: 30, padding: 6, gap: 6 },
+  iconBtnSquare: { width: 38, height: 38, borderRadius: 12, backgroundColor: '#3A506B', justifyContent: 'center', alignItems: 'center' },
   textInput: { flex: 1, color: '#fff', fontSize: 16, maxHeight: 100, paddingVertical: 8, paddingHorizontal: 5 },
-  modelSelectorBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#2c2c2e', paddingHorizontal: 8, paddingVertical: 8, borderRadius: 20, maxWidth: 85 },
+  modelSelectorBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#3A506B', paddingHorizontal: 8, paddingVertical: 8, borderRadius: 20, maxWidth: 85 },
   modelSelectorText: { color: '#fff', fontSize: 13, fontWeight: '500', textTransform: 'capitalize', marginHorizontal: 4 },
   iconBtnPlain: { width: 38, height: 38, justifyContent: 'center', alignItems: 'center' },
-  sendBtnCircle: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#fff', justifyContent: 'center', alignItems: 'center' },
+  sendBtnCircle: { width: 34, height: 34, borderRadius: 17, backgroundColor: '#E63946', justifyContent: 'center', alignItems: 'center' },
+  
   previewContainer: { padding: 10, alignSelf: 'flex-start' }, previewImage: { width: 60, height: 60, borderRadius: 12 },
   removeImageBtn: { position: 'absolute', top: 5, right: 5, backgroundColor: '#333', width: 22, height: 22, borderRadius: 11, justifyContent: 'center', alignItems: 'center', borderWidth: 1, borderColor: '#000' },
+  
   sidebarOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.7)', flexDirection: 'row' },
-  sidebarContent: { width: '80%', backgroundColor: '#121212', height: '100%', paddingTop: 50, paddingHorizontal: 15, paddingBottom: 20 },
+  sidebarContent: { width: '80%', backgroundColor: '#0B132B', height: '100%', paddingTop: 50, paddingHorizontal: 15, paddingBottom: 20 },
   sidebarHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   sidebarTitle: { color: '#fff', fontSize: 20, fontWeight: 'bold' },
   newChatBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#fff', padding: 12, borderRadius: 12, marginBottom: 20, gap: 8 },
   newChatText: { color: '#000', fontWeight: 'bold', fontSize: 16 },
   historyItem: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingVertical: 14, paddingHorizontal: 10, borderRadius: 10, marginBottom: 5 },
-  historyItemActive: { backgroundColor: '#1c1c1e' },
+  historyItemActive: { backgroundColor: '#1C2541' },
   historyText: { color: '#fff', fontSize: 15, flex: 1 },
   sidebarFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: '#333', paddingTop: 15, marginTop: 10 },
   accountInfo: { flexDirection: 'row', alignItems: 'center', flex: 1 },
-  avatarMini: { width: 35, height: 35, borderRadius: 17.5, backgroundColor: '#3b82f6', justifyContent: 'center', alignItems: 'center', marginRight: 10 },
+  avatarMini: { width: 35, height: 35, borderRadius: 17.5, backgroundColor: '#C1121F', justifyContent: 'center', alignItems: 'center', marginRight: 10 },
   accountEmail: { color: '#fff', fontSize: 14, flex: 1 },
+  
   bottomSheetOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.6)', justifyContent: 'flex-end' },
-  bottomSheetContainer: { backgroundColor: '#1c1c1e', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40 },
+  bottomSheetContainer: { backgroundColor: '#1C2541', borderTopLeftRadius: 24, borderTopRightRadius: 24, padding: 20, paddingBottom: 40 },
   sheetHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 },
   sheetTitle: { color: '#fff', fontSize: 20, fontWeight: '500' },
-  sheetList: { backgroundColor: '#262626', borderRadius: 16, overflow: 'hidden', marginBottom: 15 },
+  sheetList: { backgroundColor: '#0B132B', borderRadius: 16, overflow: 'hidden', marginBottom: 15 },
   sheetItem: { flexDirection: 'row', alignItems: 'center', padding: 16 },
   borderBottom: { borderBottomWidth: 1, borderBottomColor: '#333' },
   sheetItemTitle: { color: '#fff', fontSize: 18, fontWeight: '400' },
@@ -760,7 +753,7 @@ const s = StyleSheet.create({
   badgeText: { color: '#60a5fa', fontSize: 12, fontWeight: '600' },
   settingsLabel: { color: '#888', fontSize: 14, marginBottom: 10, textTransform: 'uppercase', marginTop: 10 },
   langRow: { flexDirection: 'row', gap: 10, marginBottom: 20 },
-  langBtn: { flex: 1, backgroundColor: '#2c2c2e', padding: 12, borderRadius: 10, alignItems: 'center' },
+  langBtn: { flex: 1, backgroundColor: '#3A506B', padding: 12, borderRadius: 10, alignItems: 'center' },
   langBtnActive: { backgroundColor: '#fff' },
   langBtnText: { color: '#fff', fontWeight: 'bold', fontSize: 16 },
   announcementInput: { padding: 12, borderRadius: 10, minHeight: 80, textAlignVertical: 'top', marginBottom: 20 },
@@ -768,7 +761,7 @@ const s = StyleSheet.create({
   logoutBtn: { flexDirection: 'row', alignItems: 'center', backgroundColor: 'rgba(248, 113, 113, 0.1)', padding: 15, borderRadius: 10, gap: 10 },
   logoutBtnText: { color: '#f87171', fontWeight: 'bold', fontSize: 16 },
   modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.5)', justifyContent: 'flex-end' },
-  floatingMenuLeft: { backgroundColor: '#1c1c1e', position: 'absolute', bottom: 90, left: 15, borderRadius: 20, paddingVertical: 10, width: 200 },
+  floatingMenuLeft: { backgroundColor: '#1C2541', position: 'absolute', bottom: 90, left: 15, borderRadius: 20, paddingVertical: 10, width: 200 },
   menuItem: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 20, gap: 15 },
   menuIcon: { marginRight: 5 },
   menuItemText: { color: '#fff', fontSize: 16, fontWeight: '500' },
