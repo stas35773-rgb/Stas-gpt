@@ -1,8 +1,8 @@
 {
   "expo": {
-    "owner": "stasgpt3",
+    "owner": "stasgpt4",
     "name": "Stas GPT",
-    "slug": "stasgpt3",
+    "slug": "stasgpt4",
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
@@ -17,7 +17,7 @@
     },
     "extra": {
       "eas": {
-        "projectId": "59fe2131-fd3d-4bf2-9f4e-74c4790757d0"
+        "projectId": "49852e6d-0c22-44da-9d99-b7c1887159fa"
       }
     }
   }
