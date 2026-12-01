@@ -1,48 +1,84 @@
 const express = require('express');
 const cors = require('cors');
-const OpenAI = require('openai');
+const pdf = require('pdf-parse');
 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
-const openai = new OpenAI({ 
-  baseURL: "https://openrouter.ai/api/v1",
-  apiKey: process.env.OPENROUTER_API_KEY
-});
+async function callGemini(apiKey, model, history, currentParts, systemPrompt) {
+  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  
+  const contents = [...history, { role: "user", parts: currentParts }];
+  const body = {
+    contents: contents,
+    systemInstruction: {
+      parts: [{ text: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown. Для математики используй LaTeX ($$...$$)." }]
+    }
+  };
 
-const fallbackModels = ["liquidai/lfm3-1.7b:free", "google/gemma-4-26b-a4b-it:free", "nvidia/nemotron-3-ultra-550b-a55b:free"];
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
+  const data = await response.json();
+  if (data.error) throw new Error(data.error.message);
+  return data.candidates[0].content.parts[0].text;
+}
 
 app.post('/api/chat', async (req, res) => {
   try {
-    const { message, history, systemPrompt } = req.body;
+    const { message, images, modelString, history, systemPrompt, files } = req.body;
     
-    // Проверяем, просит ли пользователь нарисовать картинку
-    const isImageRequest = /нарисуй|сгенерируй картинку|draw|generate image/i.test(message);
-
+    // Проверка на генерацию картинки
+    const isImageRequest = /нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message);
+    
     if (isImageRequest) {
-      // Очищаем запрос от слов "нарисуй" и т.д.
-      const cleanPrompt = message.replace(/нарисуй|сгенерируй|картинку|draw|generate|image/gi, '').trim();
+      const cleanPrompt = message.replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '').trim();
+      const finalPrompt = cleanPrompt || message;
       
-      // Используем бесплатный сервис Pollinations.ai
-      const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(cleanPrompt || message)}?width=1024&height=1024&nologo=true`;
-      
-      // Возвращаем ответ в формате Markdown (приложение само покажет картинку)
-      return res.json({ answer: `Вот твоя картинка:\n\n![Картинка](${imageUrl})` });
+      let prefix = "Вот твоя картинка:";
+      if (/draw|generate/i.test(message)) prefix = "Here is your image:";
+      else if (/desenează|generează/i.test(message)) prefix = "Iată imaginea ta:";
+
+      const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(finalPrompt)}?width=1024&height=1024&nologo=true`;
+      return res.json({ answer: `${prefix}\n\n![Картинка](${imageUrl})` });
     }
 
-    // Обычный текстовый запрос
-    let formattedHistory = history ? history.slice(-10).map(m => ({ role: m.user ? "user" : "assistant", content: m.text })) : [];
-    const sysPrompt = systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown.";
-    
-    const response = await openai.chat.completions.create({
-      model: fallbackModels[0],
-      messages: [{ role: "system", content: sysPrompt }, ...formattedHistory, { role: "user", content: message }],
-      max_tokens: 1500,
-    });
-    res.json({ answer: response.choices[0].message.content });
-    
+    // Текстовый запрос
+    const modelName = modelString === 'gemini-1.5-pro' ? 'gemini-1.5-pro-latest' : 'gemini-1.5-flash-latest';
+    const apiKey = process.env.GEMINI_API_KEY;
+
+    let formattedHistory = [];
+    if (history && history.length > 0) {
+      formattedHistory = history.slice(-10).map(msg => ({
+        role: msg.user ? "user" : "model",
+        parts: [{ text: msg.text }]
+      }));
+    }
+
+    let currentParts = [{ text: message || "Проанализируй это." }];
+
+    if (images && images.length > 0) {
+      images.forEach(img => currentParts.push({ inlineData: { mimeType: "image/jpeg", data: img } }));
+    }
+
+    if (files && files.length > 0) {
+      for (let f of files) {
+        try {
+          const pdfData = await pdf(Buffer.from(f.data, 'base64'));
+          currentParts.push({ text: `\n[Содержимое файла ${f.name}]:\n${pdfData.text}` });
+        } catch(e) { console.log("Ошибка чтения файла", e); }
+      }
+    }
+
+    const answer = await callGemini(apiKey, modelName, formattedHistory, currentParts, systemPrompt);
+    res.json({ answer: answer });
+
   } catch (error) {
+    console.error(error);
     res.json({ answer: "Ошибка сервера: " + error.message });
   }
 });
