@@ -48,7 +48,7 @@ app.post('/api/chat', async (req, res) => {
     }
 
     // Текстовый запрос
-    const modelName = modelString === 'gemini-1.5-pro' ? 'gemini-1.5-pro' : 'gemini-1.5-flash';
+    const modelName = 'gemini-3.5-flash-lite';
     const apiKey = process.env.GEMINI_API_KEY;
 
     let formattedHistory = [];
