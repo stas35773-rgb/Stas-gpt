@@ -13,7 +13,7 @@ async function callGemini(apiKey, model, history, currentParts, systemPrompt) {
   const body = {
     contents: contents,
     systemInstruction: {
-      parts: [{ text: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown. Для математики используй LaTeX ($$...$$)." }]
+      parts: [{ text: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown." }]
     }
   };
 
@@ -31,25 +31,35 @@ async function callGemini(apiKey, model, history, currentParts, systemPrompt) {
 app.post('/api/chat', async (req, res) => {
   try {
     const { message, images, modelString, history, systemPrompt, files } = req.body;
-    
-    // Проверка на генерацию картинки
+    const apiKey = process.env.GEMINI_API_KEY;
+
+    // 1. ПРОВЕРКА НА ГЕНЕРАЦИЮ КАРТИНКИ
     const isImageRequest = /нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message);
     
     if (isImageRequest) {
-      const cleanPrompt = message.replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '').trim();
-      const finalPrompt = cleanPrompt || message;
-      
+      let cleanPrompt = message.replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '').trim();
+      if (!cleanPrompt) cleanPrompt = "beautiful landscape";
+
+      // Переводим запрос на английский (Pollinations понимает только английский)
+      let englishPrompt = cleanPrompt;
+      try {
+        const transRes = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(cleanPrompt)}`);
+        const transData = await transRes.json();
+        if (transData?.[0]?.[0]?.[0]) englishPrompt = transData[0][0][0];
+      } catch (e) { console.log("Ошибка перевода"); }
+
       let prefix = "Вот твоя картинка:";
       if (/draw|generate/i.test(message)) prefix = "Here is your image:";
       else if (/desenează|generează/i.test(message)) prefix = "Iată imaginea ta:";
 
-      const imageUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(finalPrompt)}?width=1024&height=1024&nologo=true`;
-      return res.json({ answer: `${prefix}\n\n![Картинка](${imageUrl})` });
+      // Используем Pollinations, так как Google Imagen закрыт для бесплатных ключей
+      const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(englishPrompt)}?width=1024&height=1024&nologo=true`;
+      return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
     }
 
-    // Текстовый запрос
-    const modelName = 'gemini-3.5-flash-lite';
-    const apiKey = process.env.GEMINI_API_KEY;
+    // 2. ТЕКСТОВЫЙ ЗАПРОС (Gemini)
+    // Если модель, присланная приложением, не сработает, используем gemini-3.5-flash-lite
+    let modelName = modelString || 'gemini-3.5-flash-lite'; 
 
     let formattedHistory = [];
     if (history && history.length > 0) {
@@ -74,8 +84,18 @@ app.post('/api/chat', async (req, res) => {
       }
     }
 
-    const answer = await callGemini(apiKey, modelName, formattedHistory, currentParts, systemPrompt);
-    res.json({ answer: answer });
+    try {
+      const answer = await callGemini(apiKey, modelName, formattedHistory, currentParts, systemPrompt);
+      res.json({ answer: answer });
+    } catch (err) {
+      // Если выбранная модель недоступна, переключаемся на рабочую
+      if (modelName !== 'gemini-3.5-flash-lite') {
+        const fallbackAnswer = await callGemini(apiKey, 'gemini-3.5-flash-lite', formattedHistory, currentParts, systemPrompt);
+        res.json({ answer: fallbackAnswer + "\n\n*(Выбранная модель была недоступна, ответил Flash Lite)*" });
+      } else {
+        throw err;
+      }
+    }
 
   } catch (error) {
     console.error(error);
