@@ -1,5 +1,6 @@
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
+import * as FileSystem from 'expo-file-system';
 import { WebView } from 'react-native-webview';
 import Markdown from 'react-native-markdown-display';
 import React, { useEffect, useState, useRef } from 'react';
@@ -8,7 +9,6 @@ import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndP
 import { doc, setDoc, getDoc, collection, addDoc, serverTimestamp, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
 import { Ionicons } from '@expo/vector-icons';
 import { auth, db } from './firebase';
-import * as FileSystem from 'expo-file-system';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import * as Speech from 'expo-speech';
@@ -170,7 +170,7 @@ function AuthScreen({ lang, setLang, t }) {
       </TouchableOpacity>
     </View>
   );
-}
+    }
 const MathJaxRenderer = ({ text, isLight }) => {
   const html = `
     <html>
@@ -197,36 +197,54 @@ const MathJaxRenderer = ({ text, isLight }) => {
   return (
     <WebView 
       source={{ html }} 
-      style={{ height: 250, width: '100%', backgroundColor: 'transparent' }} 
+      style={{ height: 150, width: '100%', backgroundColor: 'transparent' }} 
       scrollEnabled={false}
     />
   );
 };
 
 const TypewriterText = ({ text, theme, isSpeaking, onSpeak }) => {
-  const [displayedText, setDisplayedText] = useState(text);
+  const [displayedText, setDisplayedText] = useState('');
+  const [isDone, setIsDone] = useState(false);
   const isLight = theme === 'light';
 
   useEffect(() => {
     if (!text) return;
     let i = 0;
     setDisplayedText('');
+    setIsDone(false);
+    
     const interval = setInterval(() => {
       setDisplayedText(text.substring(0, i));
       i++;
-      if (i > text.length) clearInterval(interval);
-    }, 10); 
+      if (i > text.length) {
+        clearInterval(interval);
+        setIsDone(true); 
+      }
+    }, 15); 
+    
     return () => clearInterval(interval);
   }, [text]);
 
   return (
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', width: '100%' }}>
       <View style={{ flexShrink: 1, width: '100%' }}>
-        <Markdown style={isLight ? markdownStylesLight : markdownStylesDark}>
-          {displayedText}
-        </Markdown>
+        {isDone ? (
+          text.includes('$') ? (
+            <MathJaxRenderer text={text} isLight={isLight} />
+          ) : (
+            <Markdown style={isLight ? markdownStylesLight : markdownStylesDark}>
+              {text}
+            </Markdown>
+          )
+        ) : (
+          <Text style={{ color: isLight ? '#000' : '#fff', fontSize: 16, lineHeight: 24 }}>
+            {displayedText}
+          </Text>
+        )}
       </View>
-      {displayedText.length === text.length && text.length > 0 && (
+      
+      {isDone && text.length > 0 && (
          <TouchableOpacity onPress={onSpeak} style={{ paddingLeft: 10, paddingTop: 2 }}>
             <Ionicons name={isSpeaking ? "volume-high" : "volume-medium-outline"} size={20} color={isSpeaking ? "#3b82f6" : "#888"} />
          </TouchableOpacity>
@@ -241,7 +259,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
   const [showSidebar, setShowSidebar] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   
-  const [selectedModel, setSelectedModel] = useState('gemini-1.5-flash'); 
+  const [selectedModel, setSelectedModel] = useState('gemini-3.5-flash-lite'); 
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [image, setImage] = useState(null);
@@ -257,7 +275,6 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
 
   const scrollRef = useRef();
 
-  // Загрузка истории при старте
   useEffect(() => {
     const loadChats = async () => {
       try {
@@ -271,7 +288,6 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
     loadChats();
   }, [user.uid]);
 
-  // Сохранение истории
   useEffect(() => {
     const saveChats = async () => {
       try { await AsyncStorage.setItem(`@chats_${user.uid}`, JSON.stringify(chats)); } 
@@ -280,7 +296,6 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
     saveChats();
   }, [chats, user.uid]);
 
-  // Загрузка объявлений
   useEffect(() => {
     const q = query(collection(db, "announcements"), orderBy("createdAt", "desc"), limit(1));
     const unsubscribe = onSnapshot(q, (snap) => {
@@ -294,11 +309,11 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
   const messages = activeChat ? activeChat.messages : [];
   
   const models = [
-    { id: 'gemini-1.5-flash', name: 'StasGPT-flash', desc: t.m_flash, badge: 'Fast' },
-    { id: 'gemini-1.5-pro', name: 'StasGPT-pro', desc: t.m_pro, badge: 'Pro' },
-    { id: 'gemini-1.5-pro', name: 'StasGPT-smart', desc: t.m_smart, badge: 'Smart' },
-    { id: 'gemini-1.5-pro', name: 'StasGPT-expert', desc: t.m_expert, badge: 'Expert' },
-    { id: 'gemini-1.5-pro', name: 'StasGPT-build', desc: t.m_build, badge: 'Build' },
+    { id: 'gemini-3.5-flash-lite', name: 'StasGPT-flash', desc: t.m_flash, badge: 'Fast' },
+    { id: 'gemini-4-hydrogen', name: 'StasGPT-pro', desc: t.m_pro, badge: 'Pro' },
+    { id: 'gemini-4-carbon', name: 'StasGPT-smart', desc: t.m_smart, badge: 'Smart' },
+    { id: 'gemini-3-flash', name: 'StasGPT-expert', desc: t.m_expert, badge: 'Expert' },
+    { id: 'gemini-3.1-flash-lite', name: 'StasGPT-build', desc: t.m_build, badge: 'Build' },
   ];
 
   const createNewChat = () => {
@@ -388,17 +403,21 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
         })
       });
       const data = await response.json();
-      const aiAnswer = data.answer || "Error";
-      updateMessages([...newMessages, { text: aiAnswer, user: false, id: Date.now().toString() }]);
       
-      try { await addDoc(collection(db, "messages"), { userId: user.uid, email: user.email, question: userMsg || "[Фото/Файл]", answer: aiAnswer, model: selectedModel, createdAt: serverTimestamp() }); } catch (err) { }
+      if (!data.answer) {
+        updateMessages([...newMessages, { text: "Ошибка: Сервер не прислал ответ. Возможно, модель перегружена.", user: false }]);
+      } else {
+        updateMessages([...newMessages, { text: data.answer, user: false, id: Date.now().toString() }]);
+      }
+      
+      try { await addDoc(collection(db, "messages"), { userId: user.uid, email: user.email, question: userMsg || "[Фото/Файл]", answer: data.answer || "Error", model: selectedModel, createdAt: serverTimestamp() }); } catch (err) { }
     } catch (e) {
       updateMessages([...newMessages, { text: "Ошибка сети: " + e.message, user: false }]);
     }
     setIsLoading(false); setTimeout(() => scrollRef.current?.scrollToEnd(), 100);
   };
 
-  const currentModelObj = models.find(m => m.id === selectedModel) || models[1];
+  const currentModelObj = models.find(m => m.id === selectedModel) || models[0];
   const isLight = theme === 'light';
     return (
     <SafeAreaView style={[{ flex: 1 }, isLight ? { backgroundColor: '#F1FAEE' } : { backgroundColor: '#0B132B' }]}>
@@ -427,7 +446,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
           <View key={i} style={[
             s.messageWrapper, 
             m.user ? s.userWrapper : s.botWrapper,
-            isLight && m.user && { backgroundColor: '#C1121F' } // Красный фон для светлой темы
+            isLight && m.user && { backgroundColor: '#C1121F' }
           ]}>
             {m.image && <Image source={{ uri: `data:image/jpeg;base64,${m.image}` }} style={s.msgImage} />}
             
@@ -436,18 +455,12 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
                 {m.text}
               </Text>
             ) : (
-              <View style={{ width: '100%' }}>
-                {m.text.includes('$') ? (
-                   <MathJaxRenderer text={m.text} isLight={isLight} />
-                ) : (
-                   <TypewriterText 
-                     text={m.text} 
-                     theme={theme} 
-                     isSpeaking={speakingId === i} 
-                     onSpeak={() => speakText(m.text, i)} 
-                   />
-                )}
-              </View>
+              <TypewriterText 
+                text={m.text} 
+                theme={theme} 
+                isSpeaking={speakingId === i} 
+                onSpeak={() => speakText(m.text, i)} 
+              />
             )}
           </View>
         ))}
@@ -457,7 +470,6 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
       {/* ПАНЕЛЬ ВВОДА */}
       <View style={[s.inputContainer, isLight && { backgroundColor: '#F1FAEE' }]}>
         
-        {/* Превью картинки */}
         {image && (
           <View style={s.previewContainer}>
             <Image source={{ uri: `data:image/jpeg;base64,${image}` }} style={s.previewImage} />
@@ -465,7 +477,6 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
           </View>
         )}
 
-        {/* Превью файлов */}
         {files.length > 0 && files.map((f, idx) => (
           <View key={idx} style={[s.previewContainer, { flexDirection: 'row', alignItems: 'center', backgroundColor: isLight ? '#E5E5EA' : '#1C2541', padding: 8, borderRadius: 10, marginBottom: 5 }]}>
              <Ionicons name="document-text" size={20} color={isLight ? '#000' : '#3b82f6'} />
