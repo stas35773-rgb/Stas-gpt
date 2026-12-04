@@ -4,7 +4,7 @@ import * as FileSystem from 'expo-file-system';
 import { WebView } from 'react-native-webview';
 import Markdown from 'react-native-markdown-display';
 import React, { useEffect, useState, useRef } from 'react';
-import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, ActivityIndicator, Image, Modal, KeyboardAvoidingView, Platform, SafeAreaView } from 'react-native';
+import { View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet, Alert, ActivityIndicator, Image, Modal, KeyboardAvoidingView, Platform, SafeAreaView, Animated } from 'react-native';
 import { onAuthStateChanged, signInWithEmailAndPassword, createUserWithEmailAndPassword, signOut, sendEmailVerification, GoogleAuthProvider, signInWithCredential } from 'firebase/auth';
 import { doc, setDoc, getDoc, collection, addDoc, serverTimestamp, query, orderBy, limit, onSnapshot } from 'firebase/firestore';
 import { Ionicons } from '@expo/vector-icons';
@@ -57,7 +57,7 @@ export default function App() {
     return () => { unsubscribeAuth(); if (unsubDoc) unsubDoc(); };
   }, []);
 
-  if (loading) return <View style={s.center}><ActivityIndicator color="#fff" size="large" /></View>;
+  if (loading) return <View style={[s.center, theme === 'light' && { backgroundColor: '#F1FAEE' }]}><ActivityIndicator color={theme === 'light' ? '#000' : '#fff'} size="large" /></View>;
   if (!user) return <AuthScreen lang={lang} setLang={setLang} t={t} />;
   
   const isGoogleUser = user.providerData?.some(provider => provider.providerId === 'google.com');
@@ -177,6 +177,15 @@ const MathJaxRenderer = ({ text, isLight }) => {
       <head>
         <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
         <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
+        <script>
+          window.MathJax = {
+            tex: {
+              inlineMath: [['$', '$'], ['\\\\(', '\\\\)']],
+              displayMath: [['$$', '$$'], ['\\\\[', '\\\\]']],
+              processEscapes: true
+            }
+          };
+        </script>
         <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
         <style>
           body { 
@@ -273,6 +282,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
   const [announcement, setAnnouncement] = useState(null);
   const [speakingId, setSpeakingId] = useState(null);
 
+  const slideAnim = useRef(new Animated.Value(-100)).current;
   const scrollRef = useRef();
 
   useEffect(() => {
@@ -304,6 +314,33 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
 
     return () => unsubscribe();
   }, []);
+
+  // Анимация и автоскрытие объявления
+  useEffect(() => {
+    if (announcement) {
+      Animated.timing(slideAnim, {
+        toValue: 0,
+        duration: 500,
+        useNativeDriver: true,
+      }).start();
+
+      const timer = setTimeout(() => {
+        hideAnnouncement();
+      }, 10000);
+      
+      return () => clearTimeout(timer);
+    }
+  }, [announcement]);
+
+  const hideAnnouncement = () => {
+    Animated.timing(slideAnim, {
+      toValue: -100,
+      duration: 500,
+      useNativeDriver: true,
+    }).start(() => {
+      setAnnouncement(null);
+    });
+  };
 
   const activeChat = chats.find(c => c.id === activeChatId);
   const messages = activeChat ? activeChat.messages : [];
@@ -433,11 +470,36 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
         <View style={{width: 40}} />
       </View>
 
-      {/* ОБЪЯВЛЕНИЕ */}
+      {/* ВЫЕЗЖАЮЩЕЕ ОБЪЯВЛЕНИЕ */}
       {announcement && (
-        <View style={{ backgroundColor: '#fbbf24', padding: 12, marginHorizontal: 15, marginTop: 10, borderRadius: 10 }}>
-          <Text style={{ color: '#000', fontWeight: 'bold' }}>📢 {announcement}</Text>
-        </View>
+        <Animated.View style={{ 
+          transform: [{ translateY: slideAnim }],
+          backgroundColor: '#fbbf24', 
+          padding: 12, 
+          marginHorizontal: 15, 
+          marginTop: 10, 
+          borderRadius: 10,
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          position: 'absolute',
+          top: 80,
+          left: 0,
+          right: 0,
+          zIndex: 999,
+          shadowColor: "#000",
+          shadowOffset: { width: 0, height: 2 },
+          shadowOpacity: 0.25,
+          shadowRadius: 3.84,
+          elevation: 5,
+        }}>
+          <Text style={{ color: '#000', fontWeight: 'bold', flex: 1, fontSize: 15 }}>
+            📢 {announcement}
+          </Text>
+          <TouchableOpacity onPress={hideAnnouncement} style={{ paddingLeft: 10 }}>
+            <Ionicons name="close-circle" size={24} color="#000" />
+          </TouchableOpacity>
+        </Animated.View>
       )}
 
       {/* ЧАТ */}
