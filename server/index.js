@@ -13,8 +13,11 @@ async function callGemini(apiKey, model, history, currentParts, systemPrompt) {
   const body = {
     contents: contents,
     systemInstruction: {
-  parts: [{ text: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для списков и жирного текста. ВАЖНО: Если ты пишешь код, ОБЯЗАТЕЛЬНО ставь перенос строки после открывающих кавычек (```) и перед закрывающими. Не пиши код в одну строку с текстом." }]
-};
+      parts: [{ 
+        text: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для списков и жирного текста. ВАЖНО: Если ты пишешь код, ОБЯЗАТЕЛЬНО ставь перенос строки после открывающих кавычек (```) и перед закрывающими. Не пиши код в одну строку с текстом." 
+      }]
+    }
+  };
 
   const response = await fetch(url, {
     method: 'POST',
@@ -39,7 +42,6 @@ app.post('/api/chat', async (req, res) => {
       let cleanPrompt = message.replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '').trim();
       if (!cleanPrompt) cleanPrompt = "beautiful landscape";
 
-      // Переводим запрос на английский (Pollinations понимает только английский)
       let englishPrompt = cleanPrompt;
       try {
         const transRes = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(cleanPrompt)}`);
@@ -51,14 +53,16 @@ app.post('/api/chat', async (req, res) => {
       if (/draw|generate/i.test(message)) prefix = "Here is your image:";
       else if (/desenează|generează/i.test(message)) prefix = "Iată imaginea ta:";
 
-      // Используем Pollinations, так как Google Imagen закрыт для бесплатных ключей
       const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(englishPrompt)}?width=1024&height=1024&nologo=true`;
       return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
     }
 
-    // 2. ТЕКСТОВЫЙ ЗАПРОС (Gemini)
-    // Если модель, присланная приложением, не сработает, используем gemini-3.5-flash-lite
-    let modelName = modelString || 'gemini-3.5-flash-lite'; 
+    // 2. УМНЫЙ ТЕКСТОВЫЙ ЗАПРОС С ПОДСТРАХОВКОЙ
+    const requestedModel = modelString || 'gemini-3.5-flash-lite';
+    const modelsToTry = [requestedModel];
+
+    if (!modelsToTry.includes('gemini-3.5-flash-lite')) modelsToTry.push('gemini-3.5-flash-lite');
+    if (!modelsToTry.includes('gemini-3.1-flash-lite')) modelsToTry.push('gemini-3.1-flash-lite');
 
     let formattedHistory = [];
     if (history && history.length > 0) {
@@ -69,11 +73,9 @@ app.post('/api/chat', async (req, res) => {
     }
 
     let currentParts = [{ text: message || "Проанализируй это." }];
-
     if (images && images.length > 0) {
       images.forEach(img => currentParts.push({ inlineData: { mimeType: "image/jpeg", data: img } }));
     }
-
     if (files && files.length > 0) {
       for (let f of files) {
         try {
@@ -83,17 +85,26 @@ app.post('/api/chat', async (req, res) => {
       }
     }
 
-    try {
-      const answer = await callGemini(apiKey, modelName, formattedHistory, currentParts, systemPrompt);
-      res.json({ answer: answer });
-    } catch (err) {
-      // Если выбранная модель недоступна, переключаемся на рабочую
-      if (modelName !== 'gemini-3.5-flash-lite') {
-        const fallbackAnswer = await callGemini(apiKey, 'gemini-3.5-flash-lite', formattedHistory, currentParts, systemPrompt);
-        res.json({ answer: fallbackAnswer + "\n\n*(Выбранная модель была недоступна, ответил Flash Lite)*" });
-      } else {
-        throw err;
+    let finalAnswer = null;
+    let lastErrorMsg = "";
+
+    for (let currentModel of modelsToTry) {
+      try {
+        console.log(`Пробуем модель: ${currentModel}...`);
+        finalAnswer = await callGemini(apiKey, currentModel, formattedHistory, currentParts, systemPrompt);
+        console.log(`Модель ${currentModel} ответила успешно!`);
+        break;
+      } catch (err) {
+        lastErrorMsg = err.message;
+        console.log(`Модель ${currentModel} не сработала: ${err.message}. Пробуем следующую...`);
+        await new Promise(r => setTimeout(r, 1000)); 
       }
+    }
+
+    if (finalAnswer) {
+      res.json({ answer: finalAnswer });
+    } else {
+      res.json({ answer: "Ошибка: Все модели сейчас перегружены. Попробуйте еще раз через минуту. (Детали: " + lastErrorMsg + ")" });
     }
 
   } catch (error) {
