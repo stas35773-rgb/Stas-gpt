@@ -157,6 +157,7 @@ function AuthScreen({ lang, setLang, t }) {
     </View>
   );
 }
+
 const CodeBlock = ({ content, language, isLight }) => {
   const copyToClipboard = async () => {
     await Clipboard.setStringAsync(content);
@@ -164,14 +165,7 @@ const CodeBlock = ({ content, language, isLight }) => {
   };
 
   return (
-    <View style={{
-      backgroundColor: isLight ? '#F2F2F7' : '#1C2541',
-      borderRadius: 8,
-      padding: 10,
-      marginVertical: 8,
-      borderWidth: 1,
-      borderColor: isLight ? '#D1D1D6' : '#3A506B'
-    }}>
+    <View style={{ backgroundColor: isLight ? '#F2F2F7' : '#1C2541', borderRadius: 8, padding: 10, marginVertical: 8, borderWidth: 1, borderColor: isLight ? '#D1D1D6' : '#3A506B' }}>
       <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, borderBottomWidth: 1, borderBottomColor: isLight ? '#D1D1D6' : '#3A506B', paddingBottom: 5 }}>
         <Text style={{ color: '#888', fontSize: 12, textTransform: 'uppercase' }}>{language || 'code'}</Text>
         <TouchableOpacity onPress={copyToClipboard} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
@@ -179,7 +173,6 @@ const CodeBlock = ({ content, language, isLight }) => {
           <Text style={{ color: '#3b82f6', fontSize: 12, fontWeight: 'bold' }}>Копировать</Text>
         </TouchableOpacity>
       </View>
-      
       <Text selectable style={{ color: isLight ? '#000' : '#fff', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14 }}>
         {content}
       </Text>
@@ -189,20 +182,10 @@ const CodeBlock = ({ content, language, isLight }) => {
 
 const markdownRules = {
   fence: (node, children, parent, styles) => (
-    <CodeBlock 
-      key={node.key} 
-      content={node.content} 
-      language={node.sourceInfo} 
-      isLight={parent[0]?.props?.isLight || false} 
-    />
+    <CodeBlock key={node.key} content={node.content} language={node.sourceInfo} isLight={parent[0]?.props?.isLight || false} />
   ),
   code_block: (node, children, parent, styles) => (
-    <CodeBlock 
-      key={node.key} 
-      content={node.content} 
-      language="code" 
-      isLight={parent[0]?.props?.isLight || false} 
-    />
+    <CodeBlock key={node.key} content={node.content} language="code" isLight={parent[0]?.props?.isLight || false} />
   ),
 };
 
@@ -214,37 +197,18 @@ const MathJaxRenderer = ({ text, isLight }) => {
         <script src="https://polyfill.io/v3/polyfill.min.js?features=es6"></script>
         <script>
           window.MathJax = {
-            tex: {
-              inlineMath: [['$', '$'], ['\\\\(', '\\\\)']],
-              displayMath: [['$$', '$$'], ['\\\\[', '\\\\]']],
-              processEscapes: true
-            }
+            tex: { inlineMath: [['$', '$'], ['\\\\(', '\\\\)']], displayMath: [['$$', '$$'], ['\\\\[', '\\\\]']], processEscapes: true }
           };
         </script>
         <script id="MathJax-script" async src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-mml-chtml.js"></script>
         <style>
-          body { 
-            font-size: 18px; 
-            color: ${isLight ? '#000' : '#fff'}; 
-            background-color: transparent; 
-            margin: 0; padding: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-          }
+          body { font-size: 18px; color: ${isLight ? '#000' : '#fff'}; background-color: transparent; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
         </style>
       </head>
-      <body>
-        ${text}
-      </body>
+      <body>${text}</body>
     </html>
   `;
-
-  return (
-    <WebView 
-      source={{ html }} 
-      style={{ height: 150, width: '100%', backgroundColor: 'transparent' }} 
-      scrollEnabled={false}
-    />
-  );
+  return <WebView source={{ html }} style={{ height: 150, width: '100%', backgroundColor: 'transparent' }} scrollEnabled={false} />;
 };
 
 const TypewriterText = ({ text, theme, isSpeaking, onSpeak }) => {
@@ -257,16 +221,11 @@ const TypewriterText = ({ text, theme, isSpeaking, onSpeak }) => {
     let i = 0;
     setDisplayedText('');
     setIsDone(false);
-    
     const interval = setInterval(() => {
       setDisplayedText(text.substring(0, i));
       i++;
-      if (i > text.length) {
-        clearInterval(interval);
-        setIsDone(true); 
-      }
+      if (i > text.length) { clearInterval(interval); setIsDone(true); }
     }, 15); 
-    
     return () => clearInterval(interval);
   }, [text]);
 
@@ -274,24 +233,19 @@ const TypewriterText = ({ text, theme, isSpeaking, onSpeak }) => {
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', width: '100%' }}>
       <View style={{ flexShrink: 1, width: '100%' }}>
         {isDone ? (
-  text.includes('$') ? (
-    <MathJaxRenderer text={text} isLight={isLight} />
-  ) : (
-    <Markdown 
-      style={isLight ? markdownStylesLight : markdownStylesDark} 
-      rules={markdownRules} 
-      isLight={isLight}
-    >
-      {/* Этот код принудительно ставит переносы строк вокруг ``` */}
-      {text.replace(/```(\w*)\s/g, '```$1\n').replace(/\s```/g, '\n```')}
-    </Markdown>
-  )
-) : (
-  <Text style={{ color: isLight ? '#000' : '#fff', fontSize: 16, lineHeight: 24 }}>
-    {displayedText}
-  </Text>
-)}
-      
+          text.includes('$') ? (
+            <MathJaxRenderer text={text} isLight={isLight} />
+          ) : (
+            <Markdown style={isLight ? markdownStylesLight : markdownStylesDark} rules={markdownRules} isLight={isLight}>
+              {text.replace(/```(\w*)\s/g, '```$1\n').replace(/\s```/g, '\n```')}
+            </Markdown>
+          )
+        ) : (
+          <Text style={{ color: isLight ? '#000' : '#fff', fontSize: 16, lineHeight: 24 }}>
+            {displayedText}
+          </Text>
+        )}
+      </View>
       {isDone && text.length > 0 && (
          <TouchableOpacity onPress={onSpeak} style={{ paddingLeft: 10, paddingTop: 2 }}>
             <Ionicons name={isSpeaking ? "volume-high" : "volume-medium-outline"} size={20} color={isSpeaking ? "#3b82f6" : "#888"} />
