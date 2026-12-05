@@ -26,12 +26,13 @@ async function callGemini(apiKey, model, history, currentParts, systemPrompt) {
   });
 
   const data = await response.json();
-if (data.error) throw new Error(data.error.message);
-
-const parts = data.candidates[0].content.parts;
-const fullText = parts.map(part => part.text || '').join('');
-return fullText;
+  if (data.error) throw new Error(data.error.message);
   
+  const parts = data.candidates[0].content.parts;
+  const fullText = parts.map(part => part.text || '').join('');
+  return fullText;
+} // <--- ВОТ ЭТА СКОБКА БЫЛА ПРОПУЩЕНА!
+
 app.post('/api/chat', async (req, res) => {
   try {
     const { message, images, modelString, history, systemPrompt, files } = req.body;
