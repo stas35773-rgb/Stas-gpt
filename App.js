@@ -1,6 +1,7 @@
 import * as Google from 'expo-auth-session/providers/google';
 import * as WebBrowser from 'expo-web-browser';
 import * as FileSystem from 'expo-file-system';
+import * as Clipboard from 'expo-clipboard';
 import { WebView } from 'react-native-webview';
 import Markdown from 'react-native-markdown-display';
 import React, { useEffect, useState, useRef } from 'react';
@@ -69,15 +70,9 @@ export default function App() {
     return (
       <View style={[s.center, theme === 'light' && { backgroundColor: '#F1FAEE' }]}>
         <Ionicons name="ban" size={80} color="#f87171" />
-        <Text style={{ color: theme === 'light' ? '#000' : '#fff', fontSize: 24, fontWeight: 'bold', marginTop: 20, textAlign: 'center' }}>
-          {t.blockedTitle}
-        </Text>
-        <Text style={{ color: '#888', marginTop: 10, textAlign: 'center', paddingHorizontal: 30 }}>
-          {t.blockedText}
-        </Text>
-        <TouchableOpacity onPress={() => signOut(auth)} style={[s.mainBtn, { marginTop: 30, width: 200 }]}>
-          <Text style={s.btnText}>{t.logout}</Text>
-        </TouchableOpacity>
+        <Text style={{ color: theme === 'light' ? '#000' : '#fff', fontSize: 24, fontWeight: 'bold', marginTop: 20, textAlign: 'center' }}>{t.blockedTitle}</Text>
+        <Text style={{ color: '#888', marginTop: 10, textAlign: 'center', paddingHorizontal: 30 }}>{t.blockedText}</Text>
+        <TouchableOpacity onPress={() => signOut(auth)} style={[s.mainBtn, { marginTop: 30, width: 200 }]}><Text style={s.btnText}>{t.logout}</Text></TouchableOpacity>
       </View>
     );
   }
@@ -101,12 +96,8 @@ function VerifyEmailScreen({ user, setUser, t }) {
       <Ionicons name="mail-unread-outline" size={80} color="#fbbf24" />
       <Text style={{ color: '#fff', fontSize: 24, fontWeight: 'bold', marginTop: 20, textAlign: 'center' }}>{t.verifyTitle}</Text>
       <Text style={{ color: '#888', fontSize: 16, marginTop: 10, textAlign: 'center', marginBottom: 30 }}>{t.verifyText} ({user.email})</Text>
-      <TouchableOpacity style={[s.mainBtn, { width: '100%' }]} onPress={checkVerification} disabled={checking}>
-        <Text style={s.btnText}>{checking ? '...' : t.checkBtn}</Text>
-      </TouchableOpacity>
-      <TouchableOpacity onPress={() => signOut(auth)} style={{ marginTop: 20 }}>
-        <Text style={{ color: '#f87171', fontSize: 16 }}>{t.logout}</Text>
-      </TouchableOpacity>
+      <TouchableOpacity style={[s.mainBtn, { width: '100%' }]} onPress={checkVerification} disabled={checking}><Text style={s.btnText}>{checking ? '...' : t.checkBtn}</Text></TouchableOpacity>
+      <TouchableOpacity onPress={() => signOut(auth)} style={{ marginTop: 20 }}><Text style={{ color: '#f87171', fontSize: 16 }}>{t.logout}</Text></TouchableOpacity>
     </View>
   );
 }
@@ -124,9 +115,7 @@ function AuthScreen({ lang, setLang, t }) {
     if (response?.type === 'success') {
       const { id_token } = response.params;
       const credential = GoogleAuthProvider.credential(id_token);
-      signInWithCredential(auth, credential).catch((error) => {
-        Alert.alert('Error Google', error.message);
-      });
+      signInWithCredential(auth, credential).catch((error) => Alert.alert('Error Google', error.message));
     }
   }, [response]);
 
@@ -157,10 +146,7 @@ function AuthScreen({ lang, setLang, t }) {
       <TextInput style={s.input} placeholder={t.password} placeholderTextColor="#666" value={pass} onChangeText={setPass} secureTextEntry />
       <TouchableOpacity style={s.mainBtn} onPress={handleAuth}><Text style={s.btnText}>{mode === 'register' ? t.createAcc : t.signIn}</Text></TouchableOpacity>
       
-      <TouchableOpacity 
-        style={[s.mainBtn, { backgroundColor: '#fff', borderWidth: 1, borderColor: '#ccc', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 15 }]} 
-        onPress={() => promptAsync()}
-      >
+      <TouchableOpacity style={[s.mainBtn, { backgroundColor: '#fff', borderWidth: 1, borderColor: '#ccc', flexDirection: 'row', justifyContent: 'center', alignItems: 'center', marginTop: 15 }]} onPress={() => promptAsync()}>
         <Ionicons name="logo-google" size={20} color="#db4437" style={{ marginRight: 10 }} />
         <Text style={{ color: '#000', fontWeight: 'bold', fontSize: 16 }}>Google</Text>
       </TouchableOpacity>
@@ -170,7 +156,56 @@ function AuthScreen({ lang, setLang, t }) {
       </TouchableOpacity>
     </View>
   );
-    }
+}
+const CodeBlock = ({ content, language, isLight }) => {
+  const copyToClipboard = async () => {
+    await Clipboard.setStringAsync(content);
+    Alert.alert('✅ Готово', 'Код скопирован в буфер обмена!');
+  };
+
+  return (
+    <View style={{
+      backgroundColor: isLight ? '#F2F2F7' : '#1C2541',
+      borderRadius: 8,
+      padding: 10,
+      marginVertical: 8,
+      borderWidth: 1,
+      borderColor: isLight ? '#D1D1D6' : '#3A506B'
+    }}>
+      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8, borderBottomWidth: 1, borderBottomColor: isLight ? '#D1D1D6' : '#3A506B', paddingBottom: 5 }}>
+        <Text style={{ color: '#888', fontSize: 12, textTransform: 'uppercase' }}>{language || 'code'}</Text>
+        <TouchableOpacity onPress={copyToClipboard} style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
+          <Ionicons name="copy-outline" size={16} color="#3b82f6" />
+          <Text style={{ color: '#3b82f6', fontSize: 12, fontWeight: 'bold' }}>Копировать</Text>
+        </TouchableOpacity>
+      </View>
+      
+      <Text selectable style={{ color: isLight ? '#000' : '#fff', fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace', fontSize: 14 }}>
+        {content}
+      </Text>
+    </View>
+  );
+};
+
+const markdownRules = {
+  fence: (node, children, parent, styles) => (
+    <CodeBlock 
+      key={node.key} 
+      content={node.content} 
+      language={node.sourceInfo} 
+      isLight={parent[0]?.props?.isLight || false} 
+    />
+  ),
+  code_block: (node, children, parent, styles) => (
+    <CodeBlock 
+      key={node.key} 
+      content={node.content} 
+      language="code" 
+      isLight={parent[0]?.props?.isLight || false} 
+    />
+  ),
+};
+
 const MathJaxRenderer = ({ text, isLight }) => {
   const html = `
     <html>
@@ -242,7 +277,7 @@ const TypewriterText = ({ text, theme, isSpeaking, onSpeak }) => {
           text.includes('$') ? (
             <MathJaxRenderer text={text} isLight={isLight} />
           ) : (
-            <Markdown style={isLight ? markdownStylesLight : markdownStylesDark}>
+            <Markdown style={isLight ? markdownStylesLight : markdownStylesDark} rules={markdownRules} isLight={isLight}>
               {text}
             </Markdown>
           )
@@ -315,31 +350,16 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
     return () => unsubscribe();
   }, []);
 
-  // Анимация и автоскрытие объявления
   useEffect(() => {
     if (announcement) {
-      Animated.timing(slideAnim, {
-        toValue: 0,
-        duration: 500,
-        useNativeDriver: true,
-      }).start();
-
-      const timer = setTimeout(() => {
-        hideAnnouncement();
-      }, 10000);
-      
+      Animated.timing(slideAnim, { toValue: 0, duration: 500, useNativeDriver: true }).start();
+      const timer = setTimeout(() => hideAnnouncement(), 10000);
       return () => clearTimeout(timer);
     }
   }, [announcement]);
 
   const hideAnnouncement = () => {
-    Animated.timing(slideAnim, {
-      toValue: -100,
-      duration: 500,
-      useNativeDriver: true,
-    }).start(() => {
-      setAnnouncement(null);
-    });
+    Animated.timing(slideAnim, { toValue: -100, duration: 500, useNativeDriver: true }).start(() => setAnnouncement(null));
   };
 
   const activeChat = chats.find(c => c.id === activeChatId);
@@ -360,12 +380,8 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
     setShowSidebar(false);
   };
 
-  const togglePin = (chatId) => {
-    setChats(prev => prev.map(c => c.id === chatId ? { ...c, isPinned: !c.isPinned } : c));
-  };
-
+  const togglePin = (chatId) => setChats(prev => prev.map(c => c.id === chatId ? { ...c, isPinned: !c.isPinned } : c));
   const sortedChats = [...chats].sort((a, b) => (b.isPinned ? 1 : 0) - (a.isPinned ? 1 : 0));
-
   const updateMessages = (newMessages) => setChats(prev => prev.map(c => c.id === activeChatId ? { ...c, messages: newMessages } : c));
 
   const pickDocument = async () => {
@@ -430,19 +446,15 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
       const response = await fetch(`${API_URL}/api/chat`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ 
-          message: userMsg || "Analyze", 
-          images: currentImage ? [currentImage] : [], 
-          modelString: selectedModel, 
-          history: messages, 
-          userId: user.uid,
-          systemPrompt: persona ? persona : null,
-          files: currentFiles
+          message: userMsg || "Analyze", images: currentImage ? [currentImage] : [], 
+          modelString: selectedModel, history: messages, userId: user.uid,
+          systemPrompt: persona ? persona : null, files: currentFiles
         })
       });
       const data = await response.json();
       
       if (!data.answer) {
-        updateMessages([...newMessages, { text: "Ошибка: Сервер не прислал ответ. Возможно, модель перегружена.", user: false }]);
+        updateMessages([...newMessages, { text: "Ошибка: Сервер не прислал ответ.", user: false }]);
       } else {
         updateMessages([...newMessages, { text: data.answer, user: false, id: Date.now().toString() }]);
       }
@@ -589,12 +601,7 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme }) {
               <TouchableOpacity onPress={() => setShowSidebar(false)}><Ionicons name="close" size={24} color={isLight ? '#000' : '#fff'} /></TouchableOpacity>
             </View>
 
-            {/* НОВОГОДНИЙ БАННЕР С ДЕДОМ МОРОЗОМ */}
-            <View style={{ 
-              flexDirection: 'row', alignItems: 'center', justifyContent: 'center', 
-              backgroundColor: isLight ? 'rgba(230, 57, 70, 0.1)' : 'rgba(230, 57, 70, 0.2)', 
-              paddingVertical: 8, borderRadius: 10, marginBottom: 15, marginTop: 5, gap: 8
-            }}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'center', backgroundColor: isLight ? 'rgba(230, 57, 70, 0.1)' : 'rgba(230, 57, 70, 0.2)', paddingVertical: 8, borderRadius: 10, marginBottom: 15, marginTop: 5, gap: 8 }}>
               <Text style={{ fontSize: 30 }}>🎅</Text>
               <Text style={{ color: '#E63946', fontWeight: 'bold', fontSize: 14 }}>
                 {lang === 'ru' ? 'С Новым Годом!' : lang === 'ro' ? 'An Nou Fericit!' : 'Happy New Year!'}
