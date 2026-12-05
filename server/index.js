@@ -6,39 +6,55 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
-async function callGemini(apiKey, model, history, currentParts, systemPrompt) {
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+async function callOpenRouter(apiKey, model, history, currentParts, systemPrompt) {
+  const url = "https://openrouter.ai/api/v1/chat/completions";
   
-  const contents = [...history, { role: "user", parts: currentParts }];
+  const messages = [
+    { role: "system", content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для кода, списков и жирного текста. ВАЖНО: Если ты пишешь код, ОБЯЗАТЕЛЬНО ставь перенос строки после открывающих кавычек (```) и перед закрывающими." },
+    ...history
+  ];
+
+  const textPart = currentParts.find(p => p.text)?.text || "Проанализируй";
+  const images = currentParts.filter(p => p.inlineData);
+
+  if (images.length > 0) {
+    messages.push({
+      role: "user",
+      content: [
+        { type: "text", text: textPart },
+        ...images.map(img => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${img.inlineData.data}` } }))
+      ]
+    });
+  } else {
+    messages.push({ role: "user", content: textPart });
+  }
+
   const body = {
-    contents: contents,
-    systemInstruction: {
-      parts: [{ 
-        text: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для списков и жирного текста. ВАЖНО: Если ты пишешь код, ОБЯЗАТЕЛЬНО ставь перенос строки после открывающих кавычек (```) и перед закрывающими. Не пиши код в одну строку с текстом." 
-      }]
-    }
+    model: model,
+    messages: messages,
+    max_tokens: 2000,
   };
 
   const response = await fetch(url, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 
+      'Content-Type': 'application/json',
+      'Authorization': `Bearer ${apiKey}`
+    },
     body: JSON.stringify(body)
   });
 
   const data = await response.json();
   if (data.error) throw new Error(data.error.message);
-  
-  const parts = data.candidates[0].content.parts;
-  const fullText = parts.map(part => part.text || '').join('');
-  return fullText;
-} // <--- ВОТ ЭТА СКОБКА БЫЛА ПРОПУЩЕНА!
+  return data.choices[0].message.content;
+}
 
 app.post('/api/chat', async (req, res) => {
   try {
     const { message, images, modelString, history, systemPrompt, files } = req.body;
-    const apiKey = process.env.GEMINI_API_KEY;
+    const apiKey = process.env.OPENROUTER_API_KEY;
 
-    // 1. ПРОВЕРКА НА ГЕНЕРАЦИЮ КАРТИНКИ
+    // 1. ГЕНЕРАЦИЯ КАРТИНКИ (Pollinations)
     const isImageRequest = /нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message);
     
     if (isImageRequest) {
@@ -60,18 +76,22 @@ app.post('/api/chat', async (req, res) => {
       return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
     }
 
-    // 2. УМНЫЙ ТЕКСТОВЫЙ ЗАПРОС С ПОДСТРАХОВКОЙ
-    const requestedModel = modelString || 'gemini-3.5-flash-lite';
-    const modelsToTry = [requestedModel];
-
-    if (!modelsToTry.includes('gemini-3.5-flash-lite')) modelsToTry.push('gemini-3.5-flash-lite');
-    if (!modelsToTry.includes('gemini-3.1-flash-lite')) modelsToTry.push('gemini-3.1-flash-lite');
+    // 2. ВЫБОР БЕСПЛАТНОЙ МОДЕЛИ (ID с твоих скриншотов)
+    let modelName = "google/gemma-4-26b-a4b-it:free"; 
+    
+    if (modelString === 'gemini-3.5-flash-lite' || modelString === 'gemini-3.1-flash-lite') {
+      modelName = "liquid/lfm-3-1.7b:free"; 
+    } else if (modelString === 'gemini-4-hydrogen' || modelString === 'gemini-4-carbon') {
+      modelName = "~recursive/flint-latest:free"; 
+    } else if (modelString === 'gemini-3-flash') {
+      modelName = "nvidia/nemotron-3-ultra-550b-a55b:free"; 
+    }
 
     let formattedHistory = [];
     if (history && history.length > 0) {
       formattedHistory = history.slice(-10).map(msg => ({
-        role: msg.user ? "user" : "model",
-        parts: [{ text: msg.text }]
+        role: msg.user ? "user" : "assistant",
+        content: msg.text
       }));
     }
 
@@ -88,27 +108,8 @@ app.post('/api/chat', async (req, res) => {
       }
     }
 
-    let finalAnswer = null;
-    let lastErrorMsg = "";
-
-    for (let currentModel of modelsToTry) {
-      try {
-        console.log(`Пробуем модель: ${currentModel}...`);
-        finalAnswer = await callGemini(apiKey, currentModel, formattedHistory, currentParts, systemPrompt);
-        console.log(`Модель ${currentModel} ответила успешно!`);
-        break;
-      } catch (err) {
-        lastErrorMsg = err.message;
-        console.log(`Модель ${currentModel} не сработала: ${err.message}. Пробуем следующую...`);
-        await new Promise(r => setTimeout(r, 1000)); 
-      }
-    }
-
-    if (finalAnswer) {
-      res.json({ answer: finalAnswer });
-    } else {
-      res.json({ answer: "Ошибка: Все модели сейчас перегружены. Попробуйте еще раз через минуту. (Детали: " + lastErrorMsg + ")" });
-    }
+    const finalAnswer = await callOpenRouter(apiKey, modelName, formattedHistory, currentParts, systemPrompt);
+    res.json({ answer: finalAnswer });
 
   } catch (error) {
     console.error(error);
