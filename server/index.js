@@ -13,9 +13,8 @@ async function callGemini(apiKey, model, history, currentParts, systemPrompt) {
   const body = {
     contents: contents,
     systemInstruction: {
-      parts: [{ text: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown." }]
-    }
-  };
+  parts: [{ text: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для списков и жирного текста. ВАЖНО: Если ты пишешь код, ОБЯЗАТЕЛЬНО ставь перенос строки после открывающих кавычек (```) и перед закрывающими. Не пиши код в одну строку с текстом." }]
+};
 
   const response = await fetch(url, {
     method: 'POST',
