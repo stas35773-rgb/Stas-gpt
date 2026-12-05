@@ -274,19 +274,23 @@ const TypewriterText = ({ text, theme, isSpeaking, onSpeak }) => {
     <View style={{ flexDirection: 'row', alignItems: 'flex-start', width: '100%' }}>
       <View style={{ flexShrink: 1, width: '100%' }}>
         {isDone ? (
-          text.includes('$') ? (
-            <MathJaxRenderer text={text} isLight={isLight} />
-          ) : (
-            <Markdown style={isLight ? markdownStylesLight : markdownStylesDark} rules={markdownRules} isLight={isLight}>
-              {text}
-            </Markdown>
-          )
-        ) : (
-          <Text style={{ color: isLight ? '#000' : '#fff', fontSize: 16, lineHeight: 24 }}>
-            {displayedText}
-          </Text>
-        )}
-      </View>
+  text.includes('$') ? (
+    <MathJaxRenderer text={text} isLight={isLight} />
+  ) : (
+    <Markdown 
+      style={isLight ? markdownStylesLight : markdownStylesDark} 
+      rules={markdownRules} 
+      isLight={isLight}
+    >
+      {/* Этот код принудительно ставит переносы строк вокруг ``` */}
+      {text.replace(/```(\w*)\s/g, '```$1\n').replace(/\s```/g, '\n```')}
+    </Markdown>
+  )
+) : (
+  <Text style={{ color: isLight ? '#000' : '#fff', fontSize: 16, lineHeight: 24 }}>
+    {displayedText}
+  </Text>
+)}
       
       {isDone && text.length > 0 && (
          <TouchableOpacity onPress={onSpeak} style={{ paddingLeft: 10, paddingTop: 2 }}>
