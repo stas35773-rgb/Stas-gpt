@@ -10,7 +10,10 @@ async function callOpenRouter(apiKey, model, history, currentParts, systemPrompt
   const url = "https://openrouter.ai/api/v1/chat/completions";
   
   const messages = [
-    { role: "system", content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для кода, списков и жирного текста. ВАЖНО: Если ты пишешь код, ОБЯЗАТЕЛЬНО ставь перенос строки после открывающих кавычек (```) и перед закрывающими." },
+    { 
+      role: "system", 
+      content: systemPrompt || "Ты Stas GPT. Отвечай на том языке, на котором к тебе обращается пользователь. Если вопрос на румынском — отвечай ТОЛЬКО на румынском. Не используй итальянский или другие языки. Используй Markdown для кода." 
+    },
     ...history
   ];
 
@@ -76,15 +79,15 @@ app.post('/api/chat', async (req, res) => {
       return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
     }
 
-    // 2. ВЫБОР БЕСПЛАТНОЙ МОДЕЛИ (ID с твоих скриншотов)
-    let modelName = "google/gemma-4-26b-a4b-it:free"; 
+    // 2. ВЫБОР БЕСПЛАТНОЙ МОДЕЛИ (Заменяем капризные Liquid и Flint на надежную Gemma)
+    let modelName = "google/gemma-4-26b-a4b-it:free"; // По умолчанию самая умная из бесплатных
     
     if (modelString === 'gemini-3.5-flash-lite' || modelString === 'gemini-3.1-flash-lite') {
-      modelName = "liquid/lfm-3-1.7b:free"; 
+      modelName = "google/gemma-4-26b-a4b-it:free"; // Для Flash тоже используем Gemma, она быстрая
     } else if (modelString === 'gemini-4-hydrogen' || modelString === 'gemini-4-carbon') {
-      modelName = "~recursive/flint-latest:free"; 
+      modelName = "nvidia/nemotron-3-ultra-550b-a55b:free"; // Для Pro/Smart - мощная Nvidia
     } else if (modelString === 'gemini-3-flash') {
-      modelName = "nvidia/nemotron-3-ultra-550b-a55b:free"; 
+      modelName = "nvidia/nemotron-3-ultra-550b-a55b:free"; // Для Expert - тоже Nvidia
     }
 
     let formattedHistory = [];
