@@ -7,8 +7,9 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
 // Функция для запроса к xingchiapi.com
-async function callAI(apiKey, model, history, currentParts, systemPrompt) {
-  const url = "https://xingchiapi.com/v1/chat/completions"; // Используем стандартный эндпоинт chat, а не responses
+async function callAI(apiKey, history, currentParts, systemPrompt) {
+  // ВАЖНО: Используем стандартный chat/completions эндпоинт
+  const url = "https://xingchiapi.com/v1/chat/completions"; 
   
   const messages = [
     { role: "system", content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для кода и списков." },
@@ -31,7 +32,7 @@ async function callAI(apiKey, model, history, currentParts, systemPrompt) {
   }
 
   const body = {
-    model: model,
+    model: "gpt-6.1-sol", // ЖЕСТКО ЗАДАЛИ МОДЕЛЬ
     messages: messages,
     max_tokens: 2000,
   };
@@ -46,16 +47,19 @@ async function callAI(apiKey, model, history, currentParts, systemPrompt) {
   });
 
   const data = await response.json();
-  if (data.error) throw new Error(data.error.message);
+  
+  // Выводим в логи, если сервер вернул ошибку
+  if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+  
   return data.choices[0].message.content;
 }
 
 app.post('/api/chat', async (req, res) => {
   try {
-    const { message, images, modelString, history, systemPrompt, files } = req.body;
-    const apiKey = process.env.XINGCHI_API_KEY;
+    const { message, images, history, systemPrompt, files } = req.body;
+    const apiKey = process.env.XINGCHI_API_KEY; // Ключ из настроек Render
 
-    // 1. ГЕНЕРАЦИЯ КАРТИНКИ
+    // 1. ГЕНЕРАЦИЯ КАРТИНКИ (Pollinations)
     const isImageRequest = /нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message);
     
     if (isImageRequest) {
@@ -77,13 +81,7 @@ app.post('/api/chat', async (req, res) => {
       return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
     }
 
-    // 2. ВЫБОР МОДЕЛИ
-    // Если gpt-6.1-sol не работает, попробуем gpt-4o
-    let modelName = 'gpt-6.1-sol'; 
-    if (modelString === 'gemini-4-hydrogen' || modelString === 'gemini-4-carbon' || modelString === 'gemini-3-flash') {
-      modelName = 'gpt-4o'; // Для Pro/Expert используем классическую умную модель
-    }
-
+    // 2. ТЕКСТОВЫЙ ЗАПРОС
     let formattedHistory = [];
     if (history && history.length > 0) {
       formattedHistory = history.slice(-10).map(msg => ({
@@ -105,7 +103,7 @@ app.post('/api/chat', async (req, res) => {
       }
     }
 
-    const finalAnswer = await callAI(apiKey, modelName, formattedHistory, currentParts, systemPrompt);
+    const finalAnswer = await callAI(apiKey, formattedHistory, currentParts, systemPrompt);
     res.json({ answer: finalAnswer });
 
   } catch (error) {
