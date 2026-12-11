@@ -6,14 +6,12 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
-async function callOpenRouter(apiKey, model, history, currentParts, systemPrompt) {
-  const url = "https://openrouter.ai/api/v1/chat/completions";
+// Функция для запроса к xingchiapi.com
+async function callAI(apiKey, model, history, currentParts, systemPrompt) {
+  const url = "https://xingchiapi.com/v1/chat/completions"; // Используем стандартный эндпоинт chat, а не responses
   
   const messages = [
-    { 
-      role: "system", 
-      content: systemPrompt || "Ты Stas GPT. Отвечай на том языке, на котором к тебе обращается пользователь. Если вопрос на румынском — отвечай ТОЛЬКО на румынском. Не используй итальянский или другие языки. Используй Markdown для кода." 
-    },
+    { role: "system", content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для кода и списков." },
     ...history
   ];
 
@@ -32,7 +30,11 @@ async function callOpenRouter(apiKey, model, history, currentParts, systemPrompt
     messages.push({ role: "user", content: textPart });
   }
 
-  const body = { model: model, messages: messages, max_tokens: 2000 };
+  const body = {
+    model: model,
+    messages: messages,
+    max_tokens: 2000,
+  };
 
   const response = await fetch(url, {
     method: 'POST',
@@ -51,7 +53,7 @@ async function callOpenRouter(apiKey, model, history, currentParts, systemPrompt
 app.post('/api/chat', async (req, res) => {
   try {
     const { message, images, modelString, history, systemPrompt, files } = req.body;
-    const apiKey = process.env.OPENROUTER_API_KEY;
+    const apiKey = process.env.XINGCHI_API_KEY;
 
     // 1. ГЕНЕРАЦИЯ КАРТИНКИ
     const isImageRequest = /нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message);
@@ -75,16 +77,11 @@ app.post('/api/chat', async (req, res) => {
       return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
     }
 
-    // 2. УМНЫЙ ПЕРЕБОР МОДЕЛЕЙ (Если одна упала, пробуем следующую)
-    // Базовый список надежных бесплатных моделей
-    let modelsToTry = [];
-
-    if (modelString === 'gemini-3.5-flash-lite' || modelString === 'gemini-3.1-flash-lite') {
-      modelsToTry = ['google/gemma-4-26b-a4b-it:free', 'meta-llama/llama-3.1-8b-instruct:free', 'mistralai/mistral-7b-instruct:free'];
-    } else if (modelString === 'gemini-4-hydrogen' || modelString === 'gemini-4-carbon' || modelString === 'gemini-3-flash') {
-      modelsToTry = ['nvidia/nemotron-3-ultra-550b-a55b:free', 'google/gemma-4-26b-a4b-it:free', 'meta-llama/llama-3.1-8b-instruct:free'];
-    } else {
-      modelsToTry = ['google/gemma-4-26b-a4b-it:free', 'meta-llama/llama-3.1-8b-instruct:free'];
+    // 2. ВЫБОР МОДЕЛИ
+    // Если gpt-6.1-sol не работает, попробуем gpt-4o
+    let modelName = 'gpt-6.1-sol'; 
+    if (modelString === 'gemini-4-hydrogen' || modelString === 'gemini-4-carbon' || modelString === 'gemini-3-flash') {
+      modelName = 'gpt-4o'; // Для Pro/Expert используем классическую умную модель
     }
 
     let formattedHistory = [];
@@ -108,29 +105,8 @@ app.post('/api/chat', async (req, res) => {
       }
     }
 
-    let finalAnswer = null;
-    let lastError = "";
-
-    // ПРОБУЕМ МОДЕЛИ ПО ОЧЕРЕДИ
-    for (let currentModel of modelsToTry) {
-      try {
-        console.log(`Пробуем модель: ${currentModel}...`);
-        finalAnswer = await callOpenRouter(apiKey, currentModel, formattedHistory, currentParts, systemPrompt);
-        console.log(`Успех! Модель ${currentModel} ответила.`);
-        break; // Если получилось, выходим из цикла
-      } catch (err) {
-        console.log(`Модель ${currentModel} не сработала: ${err.message}`);
-        lastError = err.message;
-        // Ждем 1 секунду и пробуем следующую
-        await new Promise(r => setTimeout(r, 1000));
-      }
-    }
-
-    if (finalAnswer) {
-      res.json({ answer: finalAnswer });
-    } else {
-      res.json({ answer: "Извините, все бесплатные модели сейчас перегружены. Попробуйте отправить сообщение еще раз через минуту." });
-    }
+    const finalAnswer = await callAI(apiKey, modelName, formattedHistory, currentParts, systemPrompt);
+    res.json({ answer: finalAnswer });
 
   } catch (error) {
     console.error(error);
