@@ -8,11 +8,10 @@ app.use(express.json({ limit: '50mb' }));
 
 // Функция для запроса к xingchiapi.com
 async function callAI(apiKey, history, currentParts, systemPrompt) {
-  // ВАЖНО: Используем стандартный chat/completions эндпоинт
   const url = "https://xingchiapi.com/v1/chat/completions"; 
   
   const messages = [
-    { role: "system", content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Используй Markdown для кода и списков." },
+    { role: "system", content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя." },
     ...history
   ];
 
@@ -32,7 +31,7 @@ async function callAI(apiKey, history, currentParts, systemPrompt) {
   }
 
   const body = {
-    model: "gpt-6.1-sol", // ЖЕСТКО ЗАДАЛИ МОДЕЛЬ
+    model: "gpt-6.1-sol",
     messages: messages,
     max_tokens: 2000,
   };
@@ -48,8 +47,15 @@ async function callAI(apiKey, history, currentParts, systemPrompt) {
 
   const data = await response.json();
   
-  // Выводим в логи, если сервер вернул ошибку
-  if (data.error) throw new Error(data.error.message || JSON.stringify(data.error));
+  // Если сервис вернул ошибку, показываем её текст
+  if (data.error) {
+    throw new Error("Ошибка API: " + (data.error.message || JSON.stringify(data.error)));
+  }
+
+  // Проверяем, есть ли вообще ответ
+  if (!data.choices || !data.choices[0]) {
+    throw new Error("Сервер вернул пустой ответ. Возможно, модель 'gpt-6.1-sol' не существует на этом сервисе. Ответ сервера: " + JSON.stringify(data));
+  }
   
   return data.choices[0].message.content;
 }
