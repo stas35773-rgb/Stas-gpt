@@ -403,8 +403,9 @@ function ChatScreen({ user, lang, setLang, t, theme, setTheme, userPlan }) {
     setTimeout(() => scrollRef.current?.scrollToEnd(), 100);
 
     try {
+      const idToken = await auth.currentUser.getIdToken();
       const response = await fetch(`${API_URL}/api/chat`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${idToken}` },
         body: JSON.stringify({ 
           message: userMsg || "Analyze", images: currentImage ? [currentImage] : [], 
           modelString: selectedModel, history: messages, userId: user.uid,

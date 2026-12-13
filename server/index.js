@@ -1,122 +1,61 @@
-const express = require('express');
-const cors = require('cors');
-const pdf = require('pdf-parse');
+// Тонкая обвязка запуска: читает env, создаёт реальных клиентов (SDK Anthropic,
+// firebase-admin) и поднимает сервер. Вся логика живёт в app.js — её тестируем
+// через createApp({...}) с фейковыми клиентами. При отсутствии ключей процесс
+// не падает: запросы получают понятный ответ о ненастроенном сервисе.
 
-const app = express();
-app.use(cors());
-app.use(express.json({ limit: '50mb' }));
+const { createApp } = require('./app');
+const Anthropic = require('@anthropic-ai/sdk');
+const admin = require('firebase-admin');
 
-// Функция для запроса к xingchiapi.com
-async function callAI(apiKey, history, currentParts, systemPrompt) {
-  const url = "https://xingchiapi.com/v1/chat/completions"; 
-  
-  const messages = [
-    { role: "system", content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя." },
-    ...history
-  ];
-
-  const textPart = currentParts.find(p => p.text)?.text || "Проанализируй";
-  const images = currentParts.filter(p => p.inlineData);
-
-  if (images.length > 0) {
-    messages.push({
-      role: "user",
-      content: [
-        { type: "text", text: textPart },
-        ...images.map(img => ({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${img.inlineData.data}` } }))
-      ]
-    });
-  } else {
-    messages.push({ role: "user", content: textPart });
-  }
-
-  const body = {
-    model: "gpt-6.1-sol",
-    messages: messages,
-    max_tokens: 2000,
-  };
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: { 
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: JSON.stringify(body)
-  });
-
-  const data = await response.json();
-  
-  // Если сервис вернул ошибку, показываем её текст
-  if (data.error) {
-    throw new Error("Ошибка API: " + (data.error.message || JSON.stringify(data.error)));
-  }
-
-  // Проверяем, есть ли вообще ответ
-  if (!data.choices || !data.choices[0]) {
-    throw new Error("Сервер вернул пустой ответ. Возможно, модель 'gpt-6.1-sol' не существует на этом сервисе. Ответ сервера: " + JSON.stringify(data));
-  }
-  
-  return data.choices[0].message.content;
+function createNotConfiguredError(message) {
+  const error = new Error(message);
+  error.code = 'FIREBASE_NOT_CONFIGURED';
+  return error;
 }
 
-app.post('/api/chat', async (req, res) => {
+// Ключ — только из env; ни один ключ не попадает в репозиторий.
+const anthropic = process.env.ANTHROPIC_API_KEY
+  ? new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY })
+  : null;
+if (!anthropic) {
+  console.error('ANTHROPIC_API_KEY не задан: чат будет отвечать ошибкой настройки, процесс не падает.');
+}
+
+let verifyUser;
+let getUserDoc;
+
+const missingFirebaseVars = ['FIREBASE_PROJECT_ID', 'FIREBASE_CLIENT_EMAIL', 'FIREBASE_PRIVATE_KEY']
+  .filter((name) => !process.env[name]);
+
+if (missingFirebaseVars.length > 0) {
+  const message = `Не заданы переменные окружения: ${missingFirebaseVars.join(', ')}`;
+  console.error('Firebase Admin не настроен:', message);
+  const notConfigured = createNotConfiguredError(message);
+  verifyUser = async () => { throw notConfigured; };
+  getUserDoc = async () => { throw notConfigured; };
+} else {
   try {
-    const { message, images, history, systemPrompt, files } = req.body;
-    const apiKey = process.env.XINGCHI_API_KEY; // Ключ из настроек Render
-
-    // 1. ГЕНЕРАЦИЯ КАРТИНКИ (Pollinations)
-    const isImageRequest = /нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message);
-    
-    if (isImageRequest) {
-      let cleanPrompt = message.replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '').trim();
-      if (!cleanPrompt) cleanPrompt = "beautiful landscape";
-
-      let englishPrompt = cleanPrompt;
-      try {
-        const transRes = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(cleanPrompt)}`);
-        const transData = await transRes.json();
-        if (transData?.[0]?.[0]?.[0]) englishPrompt = transData[0][0][0];
-      } catch (e) { console.log("Ошибка перевода"); }
-
-      let prefix = "Вот твоя картинка:";
-      if (/draw|generate/i.test(message)) prefix = "Here is your image:";
-      else if (/desenează|generează/i.test(message)) prefix = "Iată imaginea ta:";
-
-      const fallbackUrl = `https://image.pollinations.ai/prompt/${encodeURIComponent(englishPrompt)}?width=1024&height=1024&nologo=true`;
-      return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
-    }
-
-    // 2. ТЕКСТОВЫЙ ЗАПРОС
-    let formattedHistory = [];
-    if (history && history.length > 0) {
-      formattedHistory = history.slice(-10).map(msg => ({
-        role: msg.user ? "user" : "assistant",
-        content: msg.text
-      }));
-    }
-
-    let currentParts = [{ text: message || "Проанализируй это." }];
-    if (images && images.length > 0) {
-      images.forEach(img => currentParts.push({ inlineData: { mimeType: "image/jpeg", data: img } }));
-    }
-    if (files && files.length > 0) {
-      for (let f of files) {
-        try {
-          const pdfData = await pdf(Buffer.from(f.data, 'base64'));
-          currentParts.push({ text: `\n[Содержимое файла ${f.name}]:\n${pdfData.text}` });
-        } catch(e) { console.log("Ошибка чтения файла", e); }
-      }
-    }
-
-    const finalAnswer = await callAI(apiKey, formattedHistory, currentParts, systemPrompt);
-    res.json({ answer: finalAnswer });
-
-  } catch (error) {
-    console.error(error);
-    res.json({ answer: "Ошибка сервера: " + error.message });
+    admin.initializeApp({
+      credential: admin.credential.cert({
+        projectId: process.env.FIREBASE_PROJECT_ID,
+        clientEmail: process.env.FIREBASE_CLIENT_EMAIL,
+        // Приватный ключ приходит из Render с экранированными переносами строк.
+        privateKey: process.env.FIREBASE_PRIVATE_KEY.replace(/\\n/g, '\n'),
+      }),
+    });
+    verifyUser = (idToken) => admin.auth().verifyIdToken(idToken);
+    getUserDoc = async (uid) => {
+      const snap = await admin.firestore().collection('users').doc(uid).get();
+      return snap.exists ? snap.data() : null;
+    };
+  } catch (e) {
+    console.error('Firebase Admin не инициализировался:', (e && e.message) || e);
+    const notConfigured = createNotConfiguredError('Firebase Admin не инициализировался');
+    verifyUser = async () => { throw notConfigured; };
+    getUserDoc = async () => { throw notConfigured; };
   }
-});
+}
 
+const app = createApp({ anthropic, verifyUser, getUserDoc });
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => console.log(`Server on ${PORT}`));
