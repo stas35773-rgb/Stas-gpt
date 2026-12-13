@@ -1,11 +1,18 @@
 {
   "name": "stas-gpt-server",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "main": "index.js",
-  "scripts": { "start": "node index.js" },
+  "scripts": {
+    "start": "node index.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": "20.x"
+  },
   "dependencies": {
-    "express": "^4.19.2",
+    "@anthropic-ai/sdk": "^1.20.0",
     "cors": "^2.8.5",
-    "pdf-parse": "^1.1.1"
+    "express": "^4.19.2",
+    "firebase-admin": "^13.10.0"
   }
 }
