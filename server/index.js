@@ -8,13 +8,16 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
 const BASE_URL = 'https://api.xingchiapi.com/v1';
-const CODEX_VERSION = '0.55.0';
+// Версию можно поднять, если провайдер снова попросит "обновить клиент"
+const CODEX_VERSION = process.env.CODEX_VERSION || '0.60.0';
 
 function extractResponsesText(data) {
   let answer = '';
+
   if (typeof data.output_text === 'string' && data.output_text.trim()) {
     return data.output_text;
   }
+
   if (Array.isArray(data.output)) {
     answer = data.output
       .flatMap(item => {
@@ -28,9 +31,11 @@ function extractResponsesText(data) {
       .join('\n')
       .trim();
   }
+
   if (!answer && data.choices?.[0]?.message?.content) {
     answer = data.choices[0].message.content;
   }
+
   return answer;
 }
 
@@ -88,7 +93,8 @@ async function callAI(apiKey, model, history, currentParts, systemPrompt) {
     reasoning: { effort: "medium", summary: "auto" },
     store: false,
     stream: true,
-    include: ["reasoning.encrypted_content"]
+    include: ["reasoning.encrypted_content"],
+    prompt_cache_key: crypto.randomUUID()
   };
 
   const sessionId = crypto.randomUUID();
@@ -98,12 +104,12 @@ async function callAI(apiKey, model, history, currentParts, systemPrompt) {
     headers: {
       'Content-Type': 'application/json',
       'Authorization': `Bearer ${apiKey}`,
+      'Accept': 'text/event-stream',
       'User-Agent': `codex_cli_rs/${CODEX_VERSION} (Linux; x86_64)`,
       'originator': 'codex_cli_rs',
       'version': CODEX_VERSION,
-      'OpenAI-Beta': 'responses=experimental',
-      'session_id': sessionId,
-      'Accept': 'text/event-stream'
+      'x-openai-actor-authorization': 'local-image-extension',
+      'session_id': sessionId
     },
     body: JSON.stringify(body)
   });
@@ -111,23 +117,29 @@ async function callAI(apiKey, model, history, currentParts, systemPrompt) {
   const rawText = await response.text();
   const contentType = response.headers.get('content-type') || '';
 
-  // Если пришёл обычный JSON (не SSE)
-  if (!contentType.includes('text/event-stream') && !rawText.trim().startsWith('event:') && !rawText.trim().startsWith('data:')) {
+  // Обычный JSON-ответ (не SSE)
+  if (
+    !contentType.includes('text/event-stream') &&
+    !rawText.trim().startsWith('event:') &&
+    !rawText.trim().startsWith('data:')
+  ) {
     let data;
     try {
       data = JSON.parse(rawText);
     } catch (e) {
       throw new Error("Invalid JSON response: " + rawText.slice(0, 500));
     }
+
     if (data.error) {
       throw new Error("API Error: " + (data.error.message || JSON.stringify(data.error)));
     }
+
     const answer = extractResponsesText(data);
     if (!answer) throw new Error("Empty response: " + rawText.slice(0, 500));
     return answer;
   }
 
-  // Парсинг SSE-потока Responses API
+  // Парсинг SSE
   let answer = '';
   let completedText = '';
   let streamError = null;
