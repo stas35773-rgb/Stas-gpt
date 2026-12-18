@@ -1,12 +1,38 @@
 const express = require('express');
 const cors = require('cors');
 const pdf = require('pdf-parse');
+const crypto = require('crypto');
 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
 const BASE_URL = 'https://api.xingchiapi.com/v1';
+const CODEX_VERSION = '0.55.0';
+
+function extractResponsesText(data) {
+  let answer = '';
+  if (typeof data.output_text === 'string' && data.output_text.trim()) {
+    return data.output_text;
+  }
+  if (Array.isArray(data.output)) {
+    answer = data.output
+      .flatMap(item => {
+        if (item.type === 'message' && Array.isArray(item.content)) {
+          return item.content.map(c => c.text || '').filter(Boolean);
+        }
+        if (typeof item.text === 'string') return [item.text];
+        if (typeof item.content === 'string') return [item.content];
+        return [];
+      })
+      .join('\n')
+      .trim();
+  }
+  if (!answer && data.choices?.[0]?.message?.content) {
+    answer = data.choices[0].message.content;
+  }
+  return answer;
+}
 
 async function callAI(apiKey, model, history, currentParts, systemPrompt) {
   const url = `${BASE_URL}/responses`;
@@ -16,7 +42,6 @@ async function callAI(apiKey, model, history, currentParts, systemPrompt) {
 
   const input = [];
 
-  // История диалога
   if (history && history.length > 0) {
     for (const msg of history.slice(-10)) {
       input.push({
@@ -26,7 +51,6 @@ async function callAI(apiKey, model, history, currentParts, systemPrompt) {
     }
   }
 
-  // Текущее сообщение + текст из PDF/файлов
   const primaryText = currentParts.find(p => p.text)?.text || "Проанализируй";
   const extraTexts = currentParts
     .filter(p => p.text && p.text !== primaryText)
@@ -58,51 +82,94 @@ async function callAI(apiKey, model, history, currentParts, systemPrompt) {
     model: model,
     instructions: systemPrompt || defaultSystem,
     input: input,
-    max_output_tokens: 8000
+    tools: [],
+    tool_choice: "auto",
+    parallel_tool_calls: false,
+    reasoning: { effort: "medium", summary: "auto" },
+    store: false,
+    stream: true,
+    include: ["reasoning.encrypted_content"]
   };
+
+  const sessionId = crypto.randomUUID();
 
   const response = await fetch(url, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
+      'Authorization': `Bearer ${apiKey}`,
+      'User-Agent': `codex_cli_rs/${CODEX_VERSION} (Linux; x86_64)`,
+      'originator': 'codex_cli_rs',
+      'version': CODEX_VERSION,
+      'OpenAI-Beta': 'responses=experimental',
+      'session_id': sessionId,
+      'Accept': 'text/event-stream'
     },
     body: JSON.stringify(body)
   });
 
-  const data = await response.json();
+  const rawText = await response.text();
+  const contentType = response.headers.get('content-type') || '';
 
-  if (data.error) {
-    throw new Error("API Error: " + (data.error.message || JSON.stringify(data.error)));
+  // Если пришёл обычный JSON (не SSE)
+  if (!contentType.includes('text/event-stream') && !rawText.trim().startsWith('event:') && !rawText.trim().startsWith('data:')) {
+    let data;
+    try {
+      data = JSON.parse(rawText);
+    } catch (e) {
+      throw new Error("Invalid JSON response: " + rawText.slice(0, 500));
+    }
+    if (data.error) {
+      throw new Error("API Error: " + (data.error.message || JSON.stringify(data.error)));
+    }
+    const answer = extractResponsesText(data);
+    if (!answer) throw new Error("Empty response: " + rawText.slice(0, 500));
+    return answer;
   }
 
-  // Парсинг ответа Responses API
-  let answer = "";
+  // Парсинг SSE-потока Responses API
+  let answer = '';
+  let completedText = '';
+  let streamError = null;
 
-  if (typeof data.output_text === 'string' && data.output_text.trim()) {
-    answer = data.output_text;
-  } else if (Array.isArray(data.output)) {
-    answer = data.output
-      .flatMap(item => {
-        if (item.type === 'message' && Array.isArray(item.content)) {
-          return item.content.map(c => c.text || '').filter(Boolean);
-        }
-        if (typeof item.text === 'string') return [item.text];
-        if (typeof item.content === 'string') return [item.content];
-        return [];
-      })
-      .join('\n')
-      .trim();
-  } else if (data.choices && data.choices[0]?.message?.content) {
-    // На случай, если прокси вернёт старый формат
-    answer = data.choices[0].message.content;
+  const lines = rawText.split(/\r?\n/);
+  for (const line of lines) {
+    if (!line.startsWith('data:')) continue;
+    const payloadStr = line.slice(5).trim();
+    if (!payloadStr || payloadStr === '[DONE]') continue;
+
+    let payload;
+    try {
+      payload = JSON.parse(payloadStr);
+    } catch (e) {
+      continue;
+    }
+
+    if (payload.error) {
+      streamError = payload.error.message || JSON.stringify(payload.error);
+      continue;
+    }
+
+    if (payload.type === 'response.output_text.delta' && typeof payload.delta === 'string') {
+      answer += payload.delta;
+    } else if (payload.type === 'response.completed' && payload.response) {
+      completedText = extractResponsesText(payload.response) || completedText;
+    } else if (payload.type === 'response.output_item.done' && payload.item) {
+      const t = extractResponsesText({ output: [payload.item] });
+      if (t) completedText = t;
+    }
   }
 
-  if (!answer) {
-    throw new Error("Empty response: " + JSON.stringify(data));
+  if (streamError) {
+    throw new Error("API Error: " + streamError);
   }
 
-  return answer;
+  const finalAnswer = (answer.trim() || completedText.trim());
+  if (!finalAnswer) {
+    throw new Error("Empty SSE response: " + rawText.slice(0, 500));
+  }
+
+  return finalAnswer;
 }
 
 app.post('/api/chat', async (req, res) => {
