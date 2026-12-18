@@ -9,33 +9,14 @@ app.use(express.json({ limit: '50mb' }));
 
 const APINEX_URL = (process.env.APINEX_BASE_URL || 'https://api.apinex.bond/v1').replace(/\/+$/, '');
 const XINGCHI_URL = (process.env.XINGCHI_BASE_URL || 'https://api.xingchiapi.com/v1').replace(/\/+$/, '');
-const SERVER_VERSION = 'v15-apinex';
+const SERVER_VERSION = 'v16-apinex-rpm';
 const CODEX_VER = '1.0.0';
 
-const APINEX_MODELS = [
-  'free/gpt-6-luna',
-  'free/deepseek-v4-flash-0731',
-  'free/deepseek-v4-pro-0813',
-  'free/deepseek-v4.1-flash-1017',
-  'free/glm-5.3',
-  'free/glm-5.3-flash',
-  'free/glm-5.3-flashx',
-  'free/qwen-3.8-max',
-  'free/qwen4-35b-a3b',
-  'free/minimax-m3.1-flash',
-  'free/muse-spark-1.3',
-  'free/kimi-k3',
-  'free/drex-v2.0'
-];
+// Основная + один резерв (чтобы не сжигать лимит 5 RPM)
+const APINEX_PRIMARY = 'free/gpt-6-luna';
+const APINEX_FALLBACK = 'free/deepseek-v4-flash-0731';
 
-const XINGCHI_MODELS = [
-  'gpt-6.1-sol',
-  'gpt-6.2-sol',
-  'gpt-6',
-  'gpt-5.6-sol',
-  'gpt-5.4-mini'
-];
-
+const XINGCHI_MODELS = ['gpt-6.1-sol', 'gpt-5.4-mini'];
 const CODEX_TOOLS = [{ type: 'local_shell' }, { type: 'web_search' }];
 
 function extractText(data) {
@@ -74,15 +55,10 @@ function parseSSE(raw) {
     if (!s || s === '[DONE]') continue;
     try {
       const p = JSON.parse(s);
-      if (p.error) {
-        err = p.error.message || JSON.stringify(p.error);
-        continue;
-      }
-      if (p.type === 'response.output_text.delta' && typeof p.delta === 'string') {
-        delta += p.delta;
-      } else if (p.type === 'response.completed' && p.response) {
-        doneText = extractText(p.response) || doneText;
-      } else if (p.type === 'response.output_item.done' && p.item) {
+      if (p.error) { err = p.error.message || JSON.stringify(p.error); continue; }
+      if (p.type === 'response.output_text.delta' && typeof p.delta === 'string') delta += p.delta;
+      else if (p.type === 'response.completed' && p.response) doneText = extractText(p.response) || doneText;
+      else if (p.type === 'response.output_item.done' && p.item) {
         const t = extractText({ output: [p.item] });
         if (t) doneText = t;
       }
@@ -100,10 +76,7 @@ function buildChatMessages(history, parts, systemPrompt) {
   if (history && history.length) {
     for (const m of history.slice(-10)) {
       if (!m?.text) continue;
-      messages.push({
-        role: m.user ? 'user' : 'assistant',
-        content: m.text
-      });
+      messages.push({ role: m.user ? 'user' : 'assistant', content: m.text });
     }
   }
 
@@ -188,17 +161,14 @@ function buildCodexInput(history, parts) {
   const content = [{ type: 'input_text', text: extra ? main + '\n' + extra : main }];
   for (const p of parts) {
     if (p.inlineData) {
-      content.push({
-        type: 'input_image',
-        image_url: 'data:image/jpeg;base64,' + p.inlineData.data
-      });
+      content.push({ type: 'input_image', image_url: 'data:image/jpeg;base64,' + p.inlineData.data });
     }
   }
   input.push({ type: 'message', role: 'user', content });
   return input;
 }
 
-async function callXingchi(model, input, instructions, timeoutMs = 30000) {
+async function callXingchi(model, input, instructions, timeoutMs = 25000) {
   const apiKey = process.env.XINGCHI_API_KEY;
   if (!apiKey) return { ok: false, status: 0, err: 'XINGCHI_API_KEY not set' };
 
@@ -263,33 +233,41 @@ async function callXingchi(model, input, instructions, timeoutMs = 30000) {
 async function callAI(preferredApinexModel, preferredXingchiModel, history, parts, systemPrompt) {
   const errors = [];
 
-  // 1) APInex
   if (process.env.APINEX_API_KEY) {
     const messages = buildChatMessages(history, parts, systemPrompt);
-    const models = [...new Set([preferredApinexModel, ...APINEX_MODELS])];
-    for (const m of models) {
-      const r = await callApinex(m, messages, 45000);
-      if (r.ok) return r.ans;
-      errors.push(`[APInex ${m}] ${r.status} ${r.err}`);
-      if (r.status === 401) break;
+    const first = preferredApinexModel || APINEX_PRIMARY;
+
+    const r1 = await callApinex(first, messages, 45000);
+    if (r1.ok) return r1.ans;
+    errors.push(`[APInex ${first}] ${r1.status} ${r1.err}`);
+
+    // Если 429 — не долбим APInex дальше, чтобы не усугублять лимит
+    if (r1.status !== 429 && first !== APINEX_FALLBACK) {
+      const r2 = await callApinex(APINEX_FALLBACK, messages, 45000);
+      if (r2.ok) return r2.ans;
+      errors.push(`[APInex ${APINEX_FALLBACK}] ${r2.status} ${r2.err}`);
+    }
+
+    if (r1.status === 429) {
+      throw new Error('APInex: Rate limit exceeded (максимум 5 запросов в минуту). Подождите ~55 секунд и повторите.');
     }
   }
 
-  // 2) Fallback xingchiapi
   if (process.env.XINGCHI_API_KEY) {
     const instructions = "You are Codex, a coding agent. Follow user language strictly.\n\n" +
       (systemPrompt || "Отвечай на языке пользователя. Если вопрос на румынском — отвечай ТОЛЬКО на румынском. Используй Markdown.");
     const input = buildCodexInput(history, parts);
-    const models = [...new Set([preferredXingchiModel, ...XINGCHI_MODELS])];
-    for (const m of models) {
-      const r = await callXingchi(m, input, instructions, 30000);
+    const xModels = [...new Set([preferredXingchiModel || 'gpt-6.1-sol', ...XINGCHI_MODELS])];
+
+    for (const m of xModels) {
+      const r = await callXingchi(m, input, instructions, 25000);
       if (r.ok) return r.ans;
       errors.push(`[Xingchi ${m}] ${r.status} ${r.err}`);
       if (r.status === 401) break;
     }
   }
 
-  throw new Error(errors.slice(0, 5).join(' || '));
+  throw new Error(errors.slice(0, 4).join(' || '));
 }
 
 app.get('/api/health', (req, res) => {
@@ -302,35 +280,31 @@ app.get('/api/health', (req, res) => {
   });
 });
 
+// Тестирует ТОЛЬКО 1 модель (по умолчанию free/gpt-6-luna), чтобы не сжечь 5 RPM
 app.get('/api/test-apinex', async (req, res) => {
   if (!process.env.APINEX_API_KEY) {
     return res.json({ error: 'APINEX_API_KEY not set' });
   }
-  const model = req.query.model || 'free/gpt-6-luna';
+  const model = req.query.model || APINEX_PRIMARY;
   const messages = [
     { role: 'system', content: 'Reply with one word: ok' },
     { role: 'user', content: 'hi' }
   ];
-  const results = [];
-  const list = [...new Set([model, ...APINEX_MODELS])];
-  for (const m of list) {
-    const r = await callApinex(m, messages, 15000);
-    results.push({
-      model: m,
-      ok: r.ok,
-      status: r.status,
-      ans: r.ok ? r.ans.slice(0, 80) : undefined,
-      err: r.ok ? undefined : String(r.err).slice(0, 180)
-    });
-  }
-  res.json({ server: SERVER_VERSION, results });
+  const r = await callApinex(model, messages, 20000);
+  res.json({
+    server: SERVER_VERSION,
+    model,
+    ok: r.ok,
+    status: r.status,
+    answer: r.ok ? r.ans.slice(0, 100) : undefined,
+    error: r.ok ? undefined : String(r.err).slice(0, 250)
+  });
 });
 
 app.post('/api/chat', async (req, res) => {
   try {
     const { message, images, modelString, history, systemPrompt, files } = req.body;
 
-    // Генерация картинки
     if (/нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message || '')) {
       let clean = (message || '')
         .replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '')
@@ -362,7 +336,7 @@ app.post('/api/chat', async (req, res) => {
       'gemini-3.1-flash-lite': 'gpt-5.3-codex-spark'
     };
 
-    const apinexModel = apinexMap[modelString] || 'free/gpt-6-luna';
+    const apinexModel = apinexMap[modelString] || APINEX_PRIMARY;
     const xingchiModel = xingchiMap[modelString] || 'gpt-6.1-sol';
 
     const parts = [{ text: message || 'Проанализируй это.' }];
