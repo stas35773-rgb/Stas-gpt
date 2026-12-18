@@ -10,8 +10,10 @@ app.use(express.json({ limit: '50mb' }));
 
 const BASE_URL = 'https://api.xingchiapi.com/v1';
 const WS_URL = 'wss://api.xingchiapi.com/v1/responses';
-const SERVER_VERSION = 'v7-ws';
-const VERSIONS = ['1.0.0', '0.99.0', '0.100.0', '0.90.0'];
+const SERVER_VERSION = 'v8-diag';
+
+const TEST_VERSIONS = ['0.65.0', '0.70.0', '0.75.0', '0.80.0', '0.85.0', '0.90.0', '0.95.0', '0.99.0', '1.0.0'];
+const CALL_VERSIONS = ['0.99.0', '0.95.0', '0.90.0', '0.85.0', '0.80.0', '0.75.0', '1.0.0', '0.70.0'];
 
 const CODEX_TOOLS = [{ type: 'local_shell' }, { type: 'web_search' }];
 
@@ -72,7 +74,7 @@ function buildInput(history, parts) {
   return input;
 }
 
-async function tryHttp(apiKey, model, input, instructions, ver) {
+async function tryHttp(apiKey, model, input, instructions, ver, timeoutMs = 20000) {
   const sid = crypto.randomUUID();
   const body = {
     model, instructions, input,
@@ -82,9 +84,14 @@ async function tryHttp(apiKey, model, input, instructions, ver) {
     include: ['reasoning.encrypted_content'],
     prompt_cache_key: crypto.randomUUID()
   };
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+
   try {
     const r = await fetch(`${BASE_URL}/responses`, {
       method: 'POST',
+      signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
         'Authorization': `Bearer ${apiKey}`,
@@ -99,27 +106,35 @@ async function tryHttp(apiKey, model, input, instructions, ver) {
       body: JSON.stringify(body)
     });
     const raw = await r.text();
+    const status = r.status;
+
     if (!raw.trim().startsWith('data:') && !raw.trim().startsWith('event:')) {
-      const d = JSON.parse(raw);
-      if (d.error) return { ok: false, err: d.error.message || JSON.stringify(d.error) };
+      let d = null;
+      try { d = JSON.parse(raw); } catch (e) {}
+      if (d?.error) {
+        return { ok: false, status, err: d.error.message || JSON.stringify(d.error) };
+      }
       const ans = extractText(d);
-      return ans ? { ok: true, ans } : { ok: false, err: 'Empty JSON' };
+      return ans ? { ok: true, status, ans } : { ok: false, status, err: `Empty JSON (${status}): ${raw.slice(0, 200)}` };
     }
+
     const { delta, doneText, err } = parseSSE(raw);
-    if (err) return { ok: false, err };
+    if (err) return { ok: false, status, err };
     const ans = delta.trim() || doneText.trim();
-    return ans ? { ok: true, ans } : { ok: false, err: 'Empty SSE' };
+    return ans ? { ok: true, status, ans } : { ok: false, status, err: `Empty SSE (${status}): ${raw.slice(0, 200)}` };
   } catch (e) {
-    return { ok: false, err: e.message };
+    return { ok: false, status: 0, err: e.name === 'AbortError' ? 'timeout' : e.message };
+  } finally {
+    clearTimeout(timer);
   }
 }
 
 function tryWs(apiKey, model, input, instructions, ver) {
   return new Promise(resolve => {
     const sid = crypto.randomUUID();
-    let finished = false, delta = '', doneText = '', errMsg = '';
+    let finished = false, delta = '', doneText = '';
     const ws = new WebSocket(WS_URL, {
-      handshakeTimeout: 15000,
+      handshakeTimeout: 12000,
       headers: {
         'Authorization': `Bearer ${apiKey}`,
         'User-Agent': `codex_cli_rs/${ver} (Linux; x86_64)`,
@@ -137,7 +152,7 @@ function tryWs(apiKey, model, input, instructions, ver) {
       try { ws.close(); } catch (e) {}
       resolve(ok ? { ok: true, ans: val } : { ok: false, err: val });
     };
-    const timer = setTimeout(() => finish(false, 'WS timeout'), 45000);
+    const timer = setTimeout(() => finish(false, 'WS timeout'), 20000);
     ws.on('open', () => {
       ws.send(JSON.stringify({
         type: 'response.create', model, instructions, input,
@@ -166,7 +181,7 @@ function tryWs(apiKey, model, input, instructions, ver) {
       if (!finished) {
         const ans = delta.trim() || doneText.trim();
         if (ans) finish(true, ans);
-        else finish(false, errMsg || 'WS closed');
+        else finish(false, 'WS closed');
       }
     });
   });
@@ -180,25 +195,62 @@ async function callAI(apiKey, preferredModel, history, parts, systemPrompt) {
   const errors = [];
 
   for (const m of models) {
-    for (const v of VERSIONS) {
-      const r = await tryHttp(apiKey, m, input, instructions, v);
+    for (const v of CALL_VERSIONS) {
+      const r = await tryHttp(apiKey, m, input, instructions, v, 25000);
       if (r.ok) return r.ans;
       errors.push(`[HTTP ${v} ${m}] ${r.err}`);
-      if (!/仅支持|升级客户端|client|official|Codex/i.test(r.err || '')) break;
+      if (r.status === 401 || /invalid.*key|unauthorized/i.test(r.err || '')) break;
     }
   }
-  for (const m of models) {
-    for (const v of VERSIONS.slice(0, 2)) {
+
+  for (const m of models.slice(0, 2)) {
+    for (const v of ['0.99.0', '0.90.0', '1.0.0']) {
       const r = await tryWs(apiKey, m, input, instructions, v);
       if (r.ok) return r.ans;
       errors.push(`[WS ${v} ${m}] ${r.err}`);
     }
   }
-  throw new Error(errors.slice(0, 4).join(' || '));
+  throw new Error(errors.slice(0, 5).join(' || '));
 }
 
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', version: SERVER_VERSION, baseUrl: BASE_URL, hasKey: !!process.env.XINGCHI_API_KEY });
+});
+
+app.get('/api/models', async (req, res) => {
+  try {
+    const r = await fetch(`${BASE_URL}/models`, {
+      headers: { 'Authorization': `Bearer ${process.env.XINGCHI_API_KEY}` }
+    });
+    const text = await r.text();
+    let data;
+    try { data = JSON.parse(text); } catch (e) { data = { raw: text.slice(0, 1000) }; }
+    res.json({ status: r.status, data });
+  } catch (e) {
+    res.json({ error: e.message });
+  }
+});
+
+app.get('/api/test', async (req, res) => {
+  const model = req.query.model || 'gpt-6.1-sol';
+  const apiKey = process.env.XINGCHI_API_KEY;
+  const instructions = 'You are Codex. Reply with one word: ok';
+  const input = [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }];
+
+  const results = await Promise.all(
+    TEST_VERSIONS.map(async (v) => {
+      const r = await tryHttp(apiKey, model, input, instructions, v, 8000);
+      return {
+        version: v,
+        ok: r.ok,
+        status: r.status,
+        answer: r.ok ? r.ans.slice(0, 120) : undefined,
+        error: r.ok ? undefined : String(r.err).slice(0, 200)
+      };
+    })
+  );
+
+  res.json({ model, server: SERVER_VERSION, results });
 });
 
 app.post('/api/chat', async (req, res) => {
