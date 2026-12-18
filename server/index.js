@@ -8,19 +8,18 @@ app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
 const BASE_URL = 'https://api.xingchiapi.com/v1';
-const SERVER_VERSION = 'v13-astra';
+const SERVER_VERSION = 'v14-gpt-public';
 const CODEX_VER = '1.0.0';
 
 const FALLBACK_MODELS = [
-  'gpt-6.1-astra',
-  'gpt-6.2-astra',
-  'gpt-6.3-astra',
-  'gpt-6-astra',
   'gpt-6.1-sol',
   'gpt-6.2-sol',
+  'gpt-6.3-astra',
+  'gpt-6-sol',
   'gpt-6',
   'gpt-5.6-sol',
-  'gpt-5.4-mini'
+  'gpt-5.4-mini',
+  'gpt-5.3-codex-spark'
 ];
 
 const CODEX_TOOLS = [{ type: 'local_shell' }, { type: 'web_search' }];
@@ -172,7 +171,7 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', version: SERVER_VERSION, codexVersion: CODEX_VER, hasKey: !!process.env.XINGCHI_API_KEY });
 });
 
-app.get('/api/test-astra', async (req, res) => {
+app.get('/api/test-gpt', async (req, res) => {
   const apiKey = process.env.XINGCHI_API_KEY;
   const instructions = 'Reply with one word: ok';
   const input = [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }];
@@ -203,13 +202,13 @@ app.post('/api/chat', async (req, res) => {
     }
 
     const map = {
-      'gemini-3.5-flash-lite': 'gpt-6.1-astra',
-      'gemini-4-hydrogen': 'gpt-6.2-astra',
-      'gemini-4-carbon': 'gpt-6.3-astra',
-      'gemini-3-flash': 'gpt-6-astra',
+      'gemini-3.5-flash-lite': 'gpt-5.4-mini',
+      'gemini-4-hydrogen': 'gpt-5.6-sol',
+      'gemini-4-carbon': 'gpt-6.1-sol',
+      'gemini-3-flash': 'gpt-6',
       'gemini-3.1-flash-lite': 'gpt-5.3-codex-spark'
     };
-    const model = map[modelString] || 'gpt-6.1-astra';
+    const model = map[modelString] || 'gpt-6.1-sol';
     const parts = [{ text: message || 'Проанализируй это.' }];
 
     if (images?.length) images.forEach(img => parts.push({ inlineData: { mimeType: 'image/jpeg', data: img } }));
