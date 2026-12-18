@@ -10,18 +10,11 @@ app.use(express.json({ limit: '50mb' }));
 
 const BASE_URL = 'https://api.xingchiapi.com/v1';
 const WS_URL = 'wss://api.xingchiapi.com/v1/responses';
-const SERVER_VERSION = 'v9-1.0.0-models';
+const SERVER_VERSION = 'v11-opencode-ws';
 const CODEX_VER = '1.0.0';
 
-const ALL_MODELS = [
-  'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.3-astra',
-  'gpt-6-sol', 'gpt-6-luna', 'gpt-6',
-  'gpt-5.6-sol', 'gpt-5.6', 'gpt-5.5',
-  'gpt-5.4-mini', 'gpt-5.3-codex-spark',
-  'codex-auto-review', 'gpt-5.2'
-];
-
-const CODEX_TOOLS = [{ type: 'local_shell' }, { type: 'web_search' }];
+const TEST_MODEL = 'gpt-6.1-sol';
+const FALLBACK_MODELS = ['gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6', 'gpt-5.6-sol', 'gpt-5.4-mini'];
 
 function extractText(data) {
   if (!data) return '';
@@ -80,23 +73,57 @@ function buildInput(history, parts) {
   return input;
 }
 
-async function tryHttp(apiKey, model, input, instructions, ver, variant = 'codex', timeoutMs = 25000) {
+async function tryResponses(apiKey, model, input, instructions, cfg) {
+  const { mode, stream = true, ver = CODEX_VER, timeoutMs = 15000 } = cfg;
   const sid = crypto.randomUUID();
+
   const body = {
     model,
     instructions,
     input,
     store: false,
-    stream: true,
-    prompt_cache_key: crypto.randomUUID()
+    stream
   };
 
-  if (variant === 'codex') {
-    body.tools = CODEX_TOOLS;
+  const headers = {
+    'Content-Type': 'application/json',
+    'Authorization': `Bearer ${apiKey}`,
+    'Accept': stream ? 'text/event-stream' : 'application/json'
+  };
+
+  if (mode === 'codex-apikey') {
+    headers['User-Agent'] = `codex_cli_rs/${ver} (Linux; x86_64)`;
+    headers['originator'] = 'codex_cli_rs';
+    headers['version'] = ver;
+    headers['session_id'] = sid;
+    headers['x-openai-actor-authorization'] = 'local-image-extension';
+    headers['OpenAI-Beta'] = 'responses=experimental';
+    body.tools = [{ type: 'local_shell' }, { type: 'web_search' }];
     body.tool_choice = 'auto';
     body.parallel_tool_calls = false;
     body.reasoning = { effort: 'medium', summary: 'auto' };
     body.include = ['reasoning.encrypted_content'];
+    body.prompt_cache_key = crypto.randomUUID();
+  } else if (mode === 'codex-compat') {
+    headers['User-Agent'] = `codex_cli_rs/${ver} (Linux; x86_64)`;
+    headers['originator'] = 'codex_cli_rs';
+    headers['version'] = ver;
+    headers['session_id'] = sid;
+    body.reasoning = { effort: 'medium', summary: 'auto' };
+    body.prompt_cache_key = crypto.randomUUID();
+  } else if (mode === 'codex-compat-beta') {
+    headers['User-Agent'] = `codex_cli_rs/${ver} (Linux; x86_64)`;
+    headers['originator'] = 'codex_cli_rs';
+    headers['version'] = ver;
+    headers['session_id'] = sid;
+    headers['OpenAI-Beta'] = 'responses=experimental';
+    body.reasoning = { effort: 'medium', summary: 'auto' };
+    body.prompt_cache_key = crypto.randomUUID();
+  } else if (mode === 'opencode') {
+    headers['User-Agent'] = 'opencode/1.0.0';
+    body.reasoning = { effort: 'medium' };
+  } else if (mode === 'plain') {
+    // вообще без кастомных заголовков
   }
 
   const controller = new AbortController();
@@ -106,31 +133,18 @@ async function tryHttp(apiKey, model, input, instructions, ver, variant = 'codex
     const r = await fetch(`${BASE_URL}/responses`, {
       method: 'POST',
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${apiKey}`,
-        'Accept': 'text/event-stream',
-        'User-Agent': `codex_cli_rs/${ver} (Linux; x86_64)`,
-        'originator': 'codex_cli_rs',
-        'version': ver,
-        'session_id': sid,
-        'x-openai-actor-authorization': 'local-image-extension',
-        'OpenAI-Beta': 'responses=experimental'
-      },
+      headers,
       body: JSON.stringify(body)
     });
-
     const raw = await r.text();
     const status = r.status;
 
-    if (!raw.trim().startsWith('data:') && !raw.trim().startsWith('event:')) {
+    if (!stream || (!raw.trim().startsWith('data:') && !raw.trim().startsWith('event:'))) {
       let d = null;
       try { d = JSON.parse(raw); } catch (e) {}
-      if (d?.error) {
-        return { ok: false, status, err: d.error.message || JSON.stringify(d.error) };
-      }
+      if (d?.error) return { ok: false, status, err: d.error.message || JSON.stringify(d.error) };
       const ans = extractText(d);
-      return ans ? { ok: true, status, ans } : { ok: false, status, err: `Empty JSON (${status}): ${raw.slice(0, 200)}` };
+      return ans ? { ok: true, status, ans } : { ok: false, status, err: `Empty (${status}): ${raw.slice(0, 200)}` };
     }
 
     const { delta, doneText, err } = parseSSE(raw);
@@ -144,59 +158,88 @@ async function tryHttp(apiKey, model, input, instructions, ver, variant = 'codex
   }
 }
 
-function tryWs(apiKey, model, input, instructions, ver) {
+function tryWs(apiKey, model, input, instructions) {
   return new Promise(resolve => {
     const sid = crypto.randomUUID();
     let finished = false, delta = '', doneText = '';
+
     const ws = new WebSocket(WS_URL, {
       handshakeTimeout: 12000,
       headers: {
         'Authorization': `Bearer ${apiKey}`,
-        'User-Agent': `codex_cli_rs/${ver} (Linux; x86_64)`,
+        'User-Agent': `codex_cli_rs/${CODEX_VER} (Linux; x86_64)`,
         'originator': 'codex_cli_rs',
-        'version': ver,
+        'version': CODEX_VER,
         'session_id': sid,
         'x-openai-actor-authorization': 'local-image-extension',
         'OpenAI-Beta': 'responses_websockets=v2'
       }
     });
-    const finish = (ok, val) => {
+
+    const finish = (payload) => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
       try { ws.close(); } catch (e) {}
-      resolve(ok ? { ok: true, ans: val } : { ok: false, err: val });
+      resolve(payload);
     };
-    const timer = setTimeout(() => finish(false, 'WS timeout'), 20000);
+
+    const timer = setTimeout(() => finish({ ok: false, err: 'WS timeout' }), 15000);
+
+    ws.on('unexpected-response', (req, res) => {
+      let body = '';
+      res.on('data', c => body += c.toString());
+      res.on('end', () => {
+        finish({
+          ok: false,
+          wsStatus: res.statusCode,
+          wsBody: body.slice(0, 500),
+          wsHeaders: {
+            'content-type': res.headers['content-type'],
+            'server': res.headers['server'],
+            'x-request-id': res.headers['x-request-id']
+          }
+        });
+      });
+    });
+
     ws.on('open', () => {
       ws.send(JSON.stringify({
-        type: 'response.create', model, instructions, input,
-        tools: CODEX_TOOLS, tool_choice: 'auto', parallel_tool_calls: false,
+        type: 'response.create',
+        model,
+        instructions,
+        input,
+        tools: [{ type: 'local_shell' }, { type: 'web_search' }],
+        tool_choice: 'auto',
+        parallel_tool_calls: false,
         reasoning: { effort: 'medium', summary: 'auto' },
-        store: false, include: ['reasoning.encrypted_content'],
+        store: false,
+        include: ['reasoning.encrypted_content'],
         prompt_cache_key: crypto.randomUUID()
       }));
     });
+
     ws.on('message', buf => {
       try {
         const p = JSON.parse(buf.toString());
-        if (p.error) return finish(false, p.error.message || JSON.stringify(p.error));
+        if (p.error) return finish({ ok: false, err: p.error.message || JSON.stringify(p.error) });
         if (p.type === 'response.output_text.delta' && typeof p.delta === 'string') delta += p.delta;
         else if (p.type === 'response.completed' && p.response) {
           doneText = extractText(p.response) || doneText;
-          return finish(true, delta.trim() || doneText.trim());
+          return finish({ ok: true, ans: delta.trim() || doneText.trim() });
         } else if (p.type === 'response.output_item.done' && p.item) {
           const t = extractText({ output: [p.item] });
           if (t) doneText = t;
         }
       } catch (e) {}
     });
-    ws.on('error', e => finish(false, e.message));
-    ws.on('close', () => {
+
+    ws.on('error', e => finish({ ok: false, err: e.message }));
+    ws.on('close', (code, reason) => {
       if (!finished) {
         const ans = delta.trim() || doneText.trim();
-        if (ans) finish(true, ans);
-        else finish(false, 'WS closed');
+        if (ans) finish({ ok: true, ans });
+        else finish({ ok: false, code, reason: reason?.toString() || 'WS closed' });
       }
     });
   });
@@ -206,23 +249,29 @@ async function callAI(apiKey, preferredModel, history, parts, systemPrompt) {
   const instructions = "You are Codex, a coding agent. Follow user language strictly.\n\n" +
     (systemPrompt || "Отвечай на языке пользователя. Если вопрос на румынском — отвечай ТОЛЬКО на румынском. Используй Markdown.");
   const input = buildInput(history, parts);
-  const models = [...new Set([preferredModel, ...ALL_MODELS])];
+  const models = [...new Set([preferredModel, ...FALLBACK_MODELS])];
+
+  const modes = [
+    { mode: 'opencode', stream: true },
+    { mode: 'opencode', stream: false },
+    { mode: 'plain', stream: true },
+    { mode: 'codex-compat', stream: true },
+    { mode: 'codex-apikey', stream: true }
+  ];
+
   const errors = [];
 
   for (const m of models) {
-    for (const variant of ['codex', 'minimal']) {
-      const r = await tryHttp(apiKey, m, input, instructions, CODEX_VER, variant, 25000);
+    for (const cfg of modes) {
+      const r = await tryResponses(apiKey, m, input, instructions, { ...cfg, timeoutMs: 25000 });
       if (r.ok) return r.ans;
-      errors.push(`[HTTP 1.0.0 ${m} ${variant}] ${r.err}`);
-      if (r.status === 401) break;
+      errors.push(`[${cfg.mode} s=${cfg.stream} ${m}] ${r.err}`);
     }
   }
 
-  for (const m of models.slice(0, 3)) {
-    const r = await tryWs(apiKey, m, input, instructions, CODEX_VER);
-    if (r.ok) return r.ans;
-    errors.push(`[WS 1.0.0 ${m}] ${r.err}`);
-  }
+  const ws = await tryWs(apiKey, preferredModel, input, instructions);
+  if (ws.ok) return ws.ans;
+  errors.push(`[WS ${preferredModel}] ${JSON.stringify(ws).slice(0, 200)}`);
 
   throw new Error(errors.slice(0, 5).join(' || '));
 }
@@ -231,23 +280,46 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', version: SERVER_VERSION, codexVersion: CODEX_VER, hasKey: !!process.env.XINGCHI_API_KEY });
 });
 
-app.get('/api/test-models', async (req, res) => {
+app.get('/api/test-matrix', async (req, res) => {
   const apiKey = process.env.XINGCHI_API_KEY;
-  const instructions = 'You are Codex. Reply with one word: ok';
+  const instructions = 'Reply with one word: ok';
   const input = [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }];
 
+  const cfgs = [
+    { name: 'opencode-stream', mode: 'opencode', stream: true },
+    { name: 'opencode-nonstream', mode: 'opencode', stream: false },
+    { name: 'plain-stream', mode: 'plain', stream: true },
+    { name: 'plain-nonstream', mode: 'plain', stream: false },
+    { name: 'compat-stream', mode: 'codex-compat', stream: true },
+    { name: 'compat-nonstream', mode: 'codex-compat', stream: false },
+    { name: 'compat-beta-stream', mode: 'codex-compat-beta', stream: true },
+    { name: 'apikey-stream', mode: 'codex-apikey', stream: true },
+    { name: 'apikey-nonstream', mode: 'codex-apikey', stream: false }
+  ];
+
   const results = [];
-  for (const model of ALL_MODELS) {
-    const r = await tryHttp(apiKey, model, input, instructions, CODEX_VER, 'codex', 12000);
+  for (const cfg of cfgs) {
+    const r = await tryResponses(apiKey, TEST_MODEL, input, instructions, { ...cfg, timeoutMs: 12000 });
     results.push({
-      model,
+      name: cfg.name,
       ok: r.ok,
       status: r.status,
-      answer: r.ok ? r.ans.slice(0, 80) : undefined,
-      error: r.ok ? undefined : String(r.err).slice(0, 180)
+      ans: r.ok ? r.ans.slice(0, 60) : undefined,
+      err: r.ok ? undefined : String(r.err).slice(0, 180)
     });
   }
-  res.json({ server: SERVER_VERSION, version: CODEX_VER, results });
+
+  res.json({ server: SERVER_VERSION, model: TEST_MODEL, results });
+});
+
+app.get('/api/test-ws', async (req, res) => {
+  const apiKey = process.env.XINGCHI_API_KEY;
+  const model = req.query.model || TEST_MODEL;
+  const instructions = 'Reply with one word: ok';
+  const input = [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }];
+
+  const r = await tryWs(apiKey, model, input, instructions);
+  res.json({ server: SERVER_VERSION, model, wsUrl: WS_URL, result: r });
 });
 
 app.post('/api/chat', async (req, res) => {
