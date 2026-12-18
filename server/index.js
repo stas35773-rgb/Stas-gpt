@@ -10,10 +10,16 @@ app.use(express.json({ limit: '50mb' }));
 
 const BASE_URL = 'https://api.xingchiapi.com/v1';
 const WS_URL = 'wss://api.xingchiapi.com/v1/responses';
-const SERVER_VERSION = 'v8-diag';
+const SERVER_VERSION = 'v9-1.0.0-models';
+const CODEX_VER = '1.0.0';
 
-const TEST_VERSIONS = ['0.65.0', '0.70.0', '0.75.0', '0.80.0', '0.85.0', '0.90.0', '0.95.0', '0.99.0', '1.0.0'];
-const CALL_VERSIONS = ['0.99.0', '0.95.0', '0.90.0', '0.85.0', '0.80.0', '0.75.0', '1.0.0', '0.70.0'];
+const ALL_MODELS = [
+  'gpt-6.1-sol', 'gpt-6.2-sol', 'gpt-6.3-astra',
+  'gpt-6-sol', 'gpt-6-luna', 'gpt-6',
+  'gpt-5.6-sol', 'gpt-5.6', 'gpt-5.5',
+  'gpt-5.4-mini', 'gpt-5.3-codex-spark',
+  'codex-auto-review', 'gpt-5.2'
+];
 
 const CODEX_TOOLS = [{ type: 'local_shell' }, { type: 'web_search' }];
 
@@ -74,16 +80,24 @@ function buildInput(history, parts) {
   return input;
 }
 
-async function tryHttp(apiKey, model, input, instructions, ver, timeoutMs = 20000) {
+async function tryHttp(apiKey, model, input, instructions, ver, variant = 'codex', timeoutMs = 25000) {
   const sid = crypto.randomUUID();
   const body = {
-    model, instructions, input,
-    tools: CODEX_TOOLS, tool_choice: 'auto', parallel_tool_calls: false,
-    reasoning: { effort: 'medium', summary: 'auto' },
-    store: false, stream: true,
-    include: ['reasoning.encrypted_content'],
+    model,
+    instructions,
+    input,
+    store: false,
+    stream: true,
     prompt_cache_key: crypto.randomUUID()
   };
+
+  if (variant === 'codex') {
+    body.tools = CODEX_TOOLS;
+    body.tool_choice = 'auto';
+    body.parallel_tool_calls = false;
+    body.reasoning = { effort: 'medium', summary: 'auto' };
+    body.include = ['reasoning.encrypted_content'];
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -105,6 +119,7 @@ async function tryHttp(apiKey, model, input, instructions, ver, timeoutMs = 2000
       },
       body: JSON.stringify(body)
     });
+
     const raw = await r.text();
     const status = r.status;
 
@@ -191,66 +206,48 @@ async function callAI(apiKey, preferredModel, history, parts, systemPrompt) {
   const instructions = "You are Codex, a coding agent. Follow user language strictly.\n\n" +
     (systemPrompt || "Отвечай на языке пользователя. Если вопрос на румынском — отвечай ТОЛЬКО на румынском. Используй Markdown.");
   const input = buildInput(history, parts);
-  const models = [...new Set([preferredModel, 'gpt-6.1-sol', 'codex-mini-latest'])];
+  const models = [...new Set([preferredModel, ...ALL_MODELS])];
   const errors = [];
 
   for (const m of models) {
-    for (const v of CALL_VERSIONS) {
-      const r = await tryHttp(apiKey, m, input, instructions, v, 25000);
+    for (const variant of ['codex', 'minimal']) {
+      const r = await tryHttp(apiKey, m, input, instructions, CODEX_VER, variant, 25000);
       if (r.ok) return r.ans;
-      errors.push(`[HTTP ${v} ${m}] ${r.err}`);
-      if (r.status === 401 || /invalid.*key|unauthorized/i.test(r.err || '')) break;
+      errors.push(`[HTTP 1.0.0 ${m} ${variant}] ${r.err}`);
+      if (r.status === 401) break;
     }
   }
 
-  for (const m of models.slice(0, 2)) {
-    for (const v of ['0.99.0', '0.90.0', '1.0.0']) {
-      const r = await tryWs(apiKey, m, input, instructions, v);
-      if (r.ok) return r.ans;
-      errors.push(`[WS ${v} ${m}] ${r.err}`);
-    }
+  for (const m of models.slice(0, 3)) {
+    const r = await tryWs(apiKey, m, input, instructions, CODEX_VER);
+    if (r.ok) return r.ans;
+    errors.push(`[WS 1.0.0 ${m}] ${r.err}`);
   }
+
   throw new Error(errors.slice(0, 5).join(' || '));
 }
 
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', version: SERVER_VERSION, baseUrl: BASE_URL, hasKey: !!process.env.XINGCHI_API_KEY });
+  res.json({ status: 'ok', version: SERVER_VERSION, codexVersion: CODEX_VER, hasKey: !!process.env.XINGCHI_API_KEY });
 });
 
-app.get('/api/models', async (req, res) => {
-  try {
-    const r = await fetch(`${BASE_URL}/models`, {
-      headers: { 'Authorization': `Bearer ${process.env.XINGCHI_API_KEY}` }
-    });
-    const text = await r.text();
-    let data;
-    try { data = JSON.parse(text); } catch (e) { data = { raw: text.slice(0, 1000) }; }
-    res.json({ status: r.status, data });
-  } catch (e) {
-    res.json({ error: e.message });
-  }
-});
-
-app.get('/api/test', async (req, res) => {
-  const model = req.query.model || 'gpt-6.1-sol';
+app.get('/api/test-models', async (req, res) => {
   const apiKey = process.env.XINGCHI_API_KEY;
   const instructions = 'You are Codex. Reply with one word: ok';
   const input = [{ type: 'message', role: 'user', content: [{ type: 'input_text', text: 'hi' }] }];
 
-  const results = await Promise.all(
-    TEST_VERSIONS.map(async (v) => {
-      const r = await tryHttp(apiKey, model, input, instructions, v, 8000);
-      return {
-        version: v,
-        ok: r.ok,
-        status: r.status,
-        answer: r.ok ? r.ans.slice(0, 120) : undefined,
-        error: r.ok ? undefined : String(r.err).slice(0, 200)
-      };
-    })
-  );
-
-  res.json({ model, server: SERVER_VERSION, results });
+  const results = [];
+  for (const model of ALL_MODELS) {
+    const r = await tryHttp(apiKey, model, input, instructions, CODEX_VER, 'codex', 12000);
+    results.push({
+      model,
+      ok: r.ok,
+      status: r.status,
+      answer: r.ok ? r.ans.slice(0, 80) : undefined,
+      error: r.ok ? undefined : String(r.err).slice(0, 180)
+    });
+  }
+  res.json({ server: SERVER_VERSION, version: CODEX_VER, results });
 });
 
 app.post('/api/chat', async (req, res) => {
@@ -273,10 +270,10 @@ app.post('/api/chat', async (req, res) => {
 
     const map = {
       'gemini-3.5-flash-lite': 'gpt-5.4-mini',
-      'gemini-4-hydrogen': 'gpt-5.6',
+      'gemini-4-hydrogen': 'gpt-5.6-sol',
       'gemini-4-carbon': 'gpt-6.1-sol',
       'gemini-3-flash': 'gpt-6',
-      'gemini-3.1-flash-lite': 'codex-mini-latest'
+      'gemini-3.1-flash-lite': 'gpt-5.3-codex-spark'
     };
     const model = map[modelString] || 'gpt-6.1-sol';
     const parts = [{ text: message || 'Проанализируй это.' }];
