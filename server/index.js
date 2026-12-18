@@ -6,12 +6,17 @@ const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
-// Функция для запроса к xingchiapi.com
-async function callAI(apiKey, history, currentParts, systemPrompt) {
-  const url = "https://xingchiapi.com/v1/chat/completions"; 
+// ПРАВИЛЬНЫЙ АДРЕС (с приставкой api.)
+const BASE_URL = 'https://api.xingchiapi.com/v1';
+
+async function callAI(apiKey, model, history, currentParts, systemPrompt) {
+  const url = `${BASE_URL}/chat/completions`;
   
   const messages = [
-    { role: "system", content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя." },
+    { 
+      role: "system", 
+      content: systemPrompt || "Ты Stas GPT. Отвечай на языке пользователя. Если вопрос на румынском — отвечай ТОЛЬКО на румынском. Не используй итальянский или другие языки. Используй Markdown для кода и списков. ВАЖНО: Если пишешь код, ставь перенос строки после открывающих ``` и перед закрывающими." 
+    },
     ...history
   ];
 
@@ -31,9 +36,9 @@ async function callAI(apiKey, history, currentParts, systemPrompt) {
   }
 
   const body = {
-    model: "gpt-6.1-sol",
+    model: model,
     messages: messages,
-    max_tokens: 2000,
+    max_tokens: 8000,
   };
 
   const response = await fetch(url, {
@@ -47,14 +52,12 @@ async function callAI(apiKey, history, currentParts, systemPrompt) {
 
   const data = await response.json();
   
-  // Если сервис вернул ошибку, показываем её текст
   if (data.error) {
-    throw new Error("Ошибка API: " + (data.error.message || JSON.stringify(data.error)));
+    throw new Error("API Error: " + (data.error.message || JSON.stringify(data.error)));
   }
-
-  // Проверяем, есть ли вообще ответ
+  
   if (!data.choices || !data.choices[0]) {
-    throw new Error("Сервер вернул пустой ответ. Возможно, модель 'gpt-6.1-sol' не существует на этом сервисе. Ответ сервера: " + JSON.stringify(data));
+    throw new Error("Empty response: " + JSON.stringify(data));
   }
   
   return data.choices[0].message.content;
@@ -62,16 +65,17 @@ async function callAI(apiKey, history, currentParts, systemPrompt) {
 
 app.post('/api/chat', async (req, res) => {
   try {
-    const { message, images, history, systemPrompt, files } = req.body;
-    const apiKey = process.env.XINGCHI_API_KEY; // Ключ из настроек Render
+    const { message, images, modelString, history, systemPrompt, files } = req.body;
+    const apiKey = process.env.XINGCHI_API_KEY;
 
-    // 1. ГЕНЕРАЦИЯ КАРТИНКИ (Pollinations)
+    // 1. ГЕНЕРАЦИЯ КАРТИНКИ (Pollinations.ai - бесплатно)
     const isImageRequest = /нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message);
     
     if (isImageRequest) {
       let cleanPrompt = message.replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '').trim();
       if (!cleanPrompt) cleanPrompt = "beautiful landscape";
 
+      // Переводим промпт на английский (Pollinations лучше понимает английский)
       let englishPrompt = cleanPrompt;
       try {
         const transRes = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(cleanPrompt)}`);
@@ -87,7 +91,17 @@ app.post('/api/chat', async (req, res) => {
       return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
     }
 
-    // 2. ТЕКСТОВЫЙ ЗАПРОС
+    // 2. МАППИНГ МОДЕЛЕЙ (кнопки в приложении → реальные модели xingchiapi)
+    const modelMap = {
+      'gemini-3.5-flash-lite': 'gpt-5.4-mini',      // StasGPT-flash (быстрая)
+      'gemini-4-hydrogen':     'gpt-5.6',           // StasGPT-pro
+      'gemini-4-carbon':       'gpt-6.1-sol',       // StasGPT-smart
+      'gemini-3-flash':        'gpt-6',             // StasGPT-expert (Astra - мощная)
+      'gemini-3.1-flash-lite': 'codex-mini-latest', // StasGPT-build (для кода)
+    };
+    
+    let modelName = modelMap[modelString] || 'gpt-6.1-sol';
+
     let formattedHistory = [];
     if (history && history.length > 0) {
       formattedHistory = history.slice(-10).map(msg => ({
@@ -109,7 +123,7 @@ app.post('/api/chat', async (req, res) => {
       }
     }
 
-    const finalAnswer = await callAI(apiKey, formattedHistory, currentParts, systemPrompt);
+    const finalAnswer = await callAI(apiKey, modelName, formattedHistory, currentParts, systemPrompt);
     res.json({ answer: finalAnswer });
 
   } catch (error) {
