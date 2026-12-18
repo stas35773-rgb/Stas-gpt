@@ -2,264 +2,203 @@ const express = require('express');
 const cors = require('cors');
 const pdf = require('pdf-parse');
 const crypto = require('crypto');
+const WebSocket = require('ws');
 
 const app = express();
 app.use(cors());
 app.use(express.json({ limit: '50mb' }));
 
 const BASE_URL = 'https://api.xingchiapi.com/v1';
-const CODEX_VERSION = process.env.CODEX_VERSION || '0.60.0';
-const SERVER_VERSION = 'v6-codex-http';
+const WS_URL = 'wss://api.xingchiapi.com/v1/responses';
+const SERVER_VERSION = 'v7-ws';
+const VERSIONS = ['1.0.0', '0.99.0', '0.100.0', '0.90.0'];
 
-const CODEX_TOOLS = [
-  {
-    type: 'function',
-    name: 'shell',
-    description: 'Runs a shell command and returns its output.',
-    strict: false,
-    parameters: {
-      type: 'object',
-      properties: {
-        command: { type: 'array', items: { type: 'string' } },
-        workdir: { type: 'string' },
-        timeout_ms: { type: 'number' }
-      },
-      required: ['command'],
-      additionalProperties: false
-    }
-  }
-];
+const CODEX_TOOLS = [{ type: 'local_shell' }, { type: 'web_search' }];
 
-function extractResponsesText(data) {
+function extractText(data) {
   if (!data) return '';
-  if (typeof data.output_text === 'string' && data.output_text.trim()) {
-    return data.output_text;
-  }
-
-  let answer = '';
+  if (typeof data.output_text === 'string' && data.output_text.trim()) return data.output_text;
+  let out = '';
   if (Array.isArray(data.output)) {
-    answer = data.output
-      .flatMap(item => {
-        if (item.type === 'message' && Array.isArray(item.content)) {
-          return item.content.map(c => c.text || '').filter(Boolean);
-        }
-        if (typeof item.text === 'string') return [item.text];
-        if (typeof item.content === 'string') return [item.content];
-        return [];
-      })
-      .join('\n')
-      .trim();
+    out = data.output.flatMap(i => {
+      if (i.type === 'message' && Array.isArray(i.content)) return i.content.map(c => c.text || '').filter(Boolean);
+      if (typeof i.text === 'string') return [i.text];
+      if (typeof i.content === 'string') return [i.content];
+      return [];
+    }).join('\n').trim();
   }
-
-  if (!answer && data.choices?.[0]?.message?.content) {
-    answer = data.choices[0].message.content;
-  }
-  return answer;
+  return out || data.choices?.[0]?.message?.content || '';
 }
 
-function parseSSE(rawText) {
-  let deltaText = '';
-  let completedText = '';
-  let streamError = null;
-
-  for (const line of rawText.split(/\r?\n/)) {
+function parseSSE(raw) {
+  let delta = '', doneText = '', err = null;
+  for (const line of raw.split(/\r?\n/)) {
     if (!line.startsWith('data:')) continue;
-    const payloadStr = line.slice(5).trim();
-    if (!payloadStr || payloadStr === '[DONE]') continue;
-
-    let payload;
+    const s = line.slice(5).trim();
+    if (!s || s === '[DONE]') continue;
     try {
-      payload = JSON.parse(payloadStr);
-    } catch (e) {
-      continue;
-    }
-
-    if (payload.error) {
-      streamError = payload.error.message || JSON.stringify(payload.error);
-      continue;
-    }
-
-    if (payload.type === 'response.output_text.delta' && typeof payload.delta === 'string') {
-      deltaText += payload.delta;
-    } else if (payload.type === 'response.completed' && payload.response) {
-      completedText = extractResponsesText(payload.response) || completedText;
-    } else if (payload.type === 'response.output_item.done' && payload.item) {
-      const t = extractResponsesText({ output: [payload.item] });
-      if (t) completedText = t;
-    }
-  }
-
-  return { deltaText, completedText, streamError };
-}
-
-async function requestCodexResponses(apiKey, model, input, instructions) {
-  const url = `${BASE_URL}/responses`;
-  const sessionId = crypto.randomUUID();
-
-  const body = {
-    model,
-    instructions,
-    input,
-    tools: CODEX_TOOLS,
-    tool_choice: 'auto',
-    parallel_tool_calls: false,
-    reasoning: { effort: 'medium', summary: 'auto' },
-    store: false,
-    stream: true,
-    include: ['reasoning.encrypted_content'],
-    prompt_cache_key: crypto.randomUUID()
-  };
-
-  const response = await fetch(url, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`,
-      'Accept': 'text/event-stream',
-      'User-Agent': `codex_cli_rs/${CODEX_VERSION} (Linux 6.1.0; x86_64)`,
-      'originator': 'codex_cli_rs',
-      'version': CODEX_VERSION,
-      'session_id': sessionId,
-      'conversation_id': sessionId,
-      'x-openai-actor-authorization': 'local-image-extension',
-      'OpenAI-Beta': 'responses=experimental'
-    },
-    body: JSON.stringify(body)
-  });
-
-  const rawText = await response.text();
-  const contentType = response.headers.get('content-type') || '';
-
-  const isSSE =
-    contentType.includes('text/event-stream') ||
-    rawText.trim().startsWith('event:') ||
-    rawText.trim().startsWith('data:');
-
-  if (!isSSE) {
-    let data;
-    try {
-      data = JSON.parse(rawText);
-    } catch (e) {
-      return { ok: false, error: `Invalid JSON (${response.status}): ${rawText.slice(0, 400)}` };
-    }
-    if (data.error) {
-      return { ok: false, error: `API Error: ${data.error.message || JSON.stringify(data.error)}` };
-    }
-    const answer = extractResponsesText(data);
-    if (!answer) {
-      return { ok: false, error: `Empty response (${response.status}): ${rawText.slice(0, 400)}` };
-    }
-    return { ok: true, answer };
-  }
-
-  const { deltaText, completedText, streamError } = parseSSE(rawText);
-  if (streamError) {
-    return { ok: false, error: `API Error: ${streamError}` };
-  }
-
-  const answer = (deltaText.trim() || completedText.trim());
-  if (!answer) {
-    return { ok: false, error: `Empty SSE (${response.status}): ${rawText.slice(0, 400)}` };
-  }
-
-  return { ok: true, answer };
-}
-
-async function callAI(apiKey, preferredModel, history, currentParts, systemPrompt) {
-  const defaultSystem =
-    "Отвечай на языке пользователя. Если вопрос на румынском — отвечай ТОЛЬКО на румынском. Не используй итальянский или другие языки. Используй Markdown для кода и списков. ВАЖНО: Если пишешь код, ставь перенос строки после открывающих ``` и перед закрывающими.";
-
-  const instructions =
-    "You are Codex, a coding agent. Follow the user's language and instructions strictly.\n\n" +
-    (systemPrompt || defaultSystem);
-
-  const input = [];
-
-  if (history && history.length > 0) {
-    for (const msg of history.slice(-10)) {
-      if (!msg?.text) continue;
-      if (msg.user) {
-        input.push({
-          type: 'message',
-          role: 'user',
-          content: [{ type: 'input_text', text: msg.text }]
-        });
-      } else {
-        input.push({
-          type: 'message',
-          role: 'assistant',
-          content: [{ type: 'output_text', text: msg.text }]
-        });
+      const p = JSON.parse(s);
+      if (p.error) { err = p.error.message || JSON.stringify(p.error); continue; }
+      if (p.type === 'response.output_text.delta' && typeof p.delta === 'string') delta += p.delta;
+      else if (p.type === 'response.completed' && p.response) doneText = extractText(p.response) || doneText;
+      else if (p.type === 'response.output_item.done' && p.item) {
+        const t = extractText({ output: [p.item] });
+        if (t) doneText = t;
       }
-    }
+    } catch (e) {}
   }
+  return { delta, doneText, err };
+}
 
-  const primaryText = currentParts.find(p => p.text)?.text || 'Проанализируй';
-  const extraTexts = currentParts
-    .filter(p => p.text && p.text !== primaryText)
-    .map(p => p.text)
-    .join('\n');
-
-  const fullText = extraTexts ? `${primaryText}\n${extraTexts}` : primaryText;
-  const images = currentParts.filter(p => p.inlineData);
-
-  const userContent = [{ type: 'input_text', text: fullText }];
-  if (images.length > 0) {
-    for (const img of images) {
-      userContent.push({
-        type: 'input_image',
-        image_url: `data:image/jpeg;base64,${img.inlineData.data}`
+function buildInput(history, parts) {
+  const input = [];
+  if (history && history.length) {
+    for (const m of history.slice(-10)) {
+      if (!m?.text) continue;
+      input.push({
+        type: 'message',
+        role: m.user ? 'user' : 'assistant',
+        content: [{ type: m.user ? 'input_text' : 'output_text', text: m.text }]
       });
     }
   }
+  const main = parts.find(p => p.text)?.text || 'Проанализируй';
+  const extra = parts.filter(p => p.text && p.text !== main).map(p => p.text).join('\n');
+  const content = [{ type: 'input_text', text: extra ? main + '\n' + extra : main }];
+  for (const p of parts) {
+    if (p.inlineData) content.push({ type: 'input_image', image_url: 'data:image/jpeg;base64,' + p.inlineData.data });
+  }
+  input.push({ type: 'message', role: 'user', content });
+  return input;
+}
 
-  input.push({
-    type: 'message',
-    role: 'user',
-    content: userContent
+async function tryHttp(apiKey, model, input, instructions, ver) {
+  const sid = crypto.randomUUID();
+  const body = {
+    model, instructions, input,
+    tools: CODEX_TOOLS, tool_choice: 'auto', parallel_tool_calls: false,
+    reasoning: { effort: 'medium', summary: 'auto' },
+    store: false, stream: true,
+    include: ['reasoning.encrypted_content'],
+    prompt_cache_key: crypto.randomUUID()
+  };
+  try {
+    const r = await fetch(`${BASE_URL}/responses`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${apiKey}`,
+        'Accept': 'text/event-stream',
+        'User-Agent': `codex_cli_rs/${ver} (Linux; x86_64)`,
+        'originator': 'codex_cli_rs',
+        'version': ver,
+        'session_id': sid,
+        'x-openai-actor-authorization': 'local-image-extension',
+        'OpenAI-Beta': 'responses=experimental'
+      },
+      body: JSON.stringify(body)
+    });
+    const raw = await r.text();
+    if (!raw.trim().startsWith('data:') && !raw.trim().startsWith('event:')) {
+      const d = JSON.parse(raw);
+      if (d.error) return { ok: false, err: d.error.message || JSON.stringify(d.error) };
+      const ans = extractText(d);
+      return ans ? { ok: true, ans } : { ok: false, err: 'Empty JSON' };
+    }
+    const { delta, doneText, err } = parseSSE(raw);
+    if (err) return { ok: false, err };
+    const ans = delta.trim() || doneText.trim();
+    return ans ? { ok: true, ans } : { ok: false, err: 'Empty SSE' };
+  } catch (e) {
+    return { ok: false, err: e.message };
+  }
+}
+
+function tryWs(apiKey, model, input, instructions, ver) {
+  return new Promise(resolve => {
+    const sid = crypto.randomUUID();
+    let finished = false, delta = '', doneText = '', errMsg = '';
+    const ws = new WebSocket(WS_URL, {
+      handshakeTimeout: 15000,
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+        'User-Agent': `codex_cli_rs/${ver} (Linux; x86_64)`,
+        'originator': 'codex_cli_rs',
+        'version': ver,
+        'session_id': sid,
+        'x-openai-actor-authorization': 'local-image-extension',
+        'OpenAI-Beta': 'responses_websockets=v2'
+      }
+    });
+    const finish = (ok, val) => {
+      if (finished) return;
+      finished = true;
+      clearTimeout(timer);
+      try { ws.close(); } catch (e) {}
+      resolve(ok ? { ok: true, ans: val } : { ok: false, err: val });
+    };
+    const timer = setTimeout(() => finish(false, 'WS timeout'), 45000);
+    ws.on('open', () => {
+      ws.send(JSON.stringify({
+        type: 'response.create', model, instructions, input,
+        tools: CODEX_TOOLS, tool_choice: 'auto', parallel_tool_calls: false,
+        reasoning: { effort: 'medium', summary: 'auto' },
+        store: false, include: ['reasoning.encrypted_content'],
+        prompt_cache_key: crypto.randomUUID()
+      }));
+    });
+    ws.on('message', buf => {
+      try {
+        const p = JSON.parse(buf.toString());
+        if (p.error) return finish(false, p.error.message || JSON.stringify(p.error));
+        if (p.type === 'response.output_text.delta' && typeof p.delta === 'string') delta += p.delta;
+        else if (p.type === 'response.completed' && p.response) {
+          doneText = extractText(p.response) || doneText;
+          return finish(true, delta.trim() || doneText.trim());
+        } else if (p.type === 'response.output_item.done' && p.item) {
+          const t = extractText({ output: [p.item] });
+          if (t) doneText = t;
+        }
+      } catch (e) {}
+    });
+    ws.on('error', e => finish(false, e.message));
+    ws.on('close', () => {
+      if (!finished) {
+        const ans = delta.trim() || doneText.trim();
+        if (ans) finish(true, ans);
+        else finish(false, errMsg || 'WS closed');
+      }
+    });
   });
+}
 
-  const modelsToTry = [...new Set([
-    preferredModel,
-    'gpt-6.1-sol',
-    'codex-mini-latest'
-  ])];
-
+async function callAI(apiKey, preferredModel, history, parts, systemPrompt) {
+  const instructions = "You are Codex, a coding agent. Follow user language strictly.\n\n" +
+    (systemPrompt || "Отвечай на языке пользователя. Если вопрос на румынском — отвечай ТОЛЬКО на румынском. Используй Markdown.");
+  const input = buildInput(history, parts);
+  const models = [...new Set([preferredModel, 'gpt-6.1-sol', 'codex-mini-latest'])];
   const errors = [];
 
-  for (const model of modelsToTry) {
-    try {
-      const res = await requestCodexResponses(apiKey, model, input, instructions);
-      if (res.ok) return res.answer;
-      errors.push(`[${model}] ${res.error}`);
-    } catch (e) {
-      errors.push(`[${model}] ${e.message}`);
+  for (const m of models) {
+    for (const v of VERSIONS) {
+      const r = await tryHttp(apiKey, m, input, instructions, v);
+      if (r.ok) return r.ans;
+      errors.push(`[HTTP ${v} ${m}] ${r.err}`);
+      if (!/仅支持|升级客户端|client|official|Codex/i.test(r.err || '')) break;
     }
   }
-
-  throw new Error(errors.slice(0, 3).join(' || '));
+  for (const m of models) {
+    for (const v of VERSIONS.slice(0, 2)) {
+      const r = await tryWs(apiKey, m, input, instructions, v);
+      if (r.ok) return r.ans;
+      errors.push(`[WS ${v} ${m}] ${r.err}`);
+    }
+  }
+  throw new Error(errors.slice(0, 4).join(' || '));
 }
 
 app.get('/api/health', (req, res) => {
-  res.json({
-    status: 'ok',
-    version: SERVER_VERSION,
-    codexVersion: CODEX_VERSION,
-    baseUrl: BASE_URL,
-    hasKey: !!process.env.XINGCHI_API_KEY
-  });
-});
-
-app.get('/api/models', async (req, res) => {
-  try {
-    const r = await fetch(`${BASE_URL}/models`, {
-      headers: { 'Authorization': `Bearer ${process.env.XINGCHI_API_KEY}` }
-    });
-    const data = await r.json();
-    res.json(data);
-  } catch (e) {
-    res.json({ error: e.message });
-  }
+  res.json({ status: 'ok', version: SERVER_VERSION, baseUrl: BASE_URL, hasKey: !!process.env.XINGCHI_API_KEY });
 });
 
 app.post('/api/chat', async (req, res) => {
@@ -267,66 +206,44 @@ app.post('/api/chat', async (req, res) => {
     const { message, images, modelString, history, systemPrompt, files } = req.body;
     const apiKey = process.env.XINGCHI_API_KEY;
 
-    const isImageRequest =
-      /нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message || '');
-
-    if (isImageRequest) {
-      let cleanPrompt = (message || '')
-        .replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '')
-        .trim() || 'beautiful landscape';
-
-      let englishPrompt = cleanPrompt;
+    if (/нарисуй|сгенерируй картинку|draw|generate image|desenează|generează imagine/i.test(message || '')) {
+      let clean = (message || '').replace(/нарисуй|сгенерируй|картинку|draw|generate|image|desenează|generează|imagine/gi, '').trim() || 'landscape';
+      let en = clean;
       try {
-        const transRes = await fetch(
-          `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(cleanPrompt)}`
-        );
-        const transData = await transRes.json();
-        if (transData?.[0]?.[0]?.[0]) englishPrompt = transData[0][0][0];
+        const t = await fetch(`https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(clean)}`);
+        const j = await t.json();
+        if (j?.[0]?.[0]?.[0]) en = j[0][0][0];
       } catch (e) {}
-
-      let prefix = 'Вот твоя картинка:';
-      if (/draw|generate/i.test(message)) prefix = 'Here is your image:';
-      else if (/desenează|generează/i.test(message)) prefix = 'Iată imaginea ta:';
-
-      const fallbackUrl =
-        `https://image.pollinations.ai/prompt/${encodeURIComponent(englishPrompt)}?width=1024&height=1024&nologo=true`;
-      return res.json({ answer: `${prefix}\n\n![Картинка](${fallbackUrl})` });
+      const prefix = /draw|generate/i.test(message) ? 'Here is your image:' : /desenează|generează/i.test(message) ? 'Iată imaginea ta:' : 'Вот твоя картинка:';
+      const url = `https://image.pollinations.ai/prompt/${encodeURIComponent(en)}?width=1024&height=1024&nologo=true`;
+      return res.json({ answer: `${prefix}\n\n![Картинка](${url})` });
     }
 
-    const modelMap = {
+    const map = {
       'gemini-3.5-flash-lite': 'gpt-5.4-mini',
       'gemini-4-hydrogen': 'gpt-5.6',
       'gemini-4-carbon': 'gpt-6.1-sol',
       'gemini-3-flash': 'gpt-6',
       'gemini-3.1-flash-lite': 'codex-mini-latest'
     };
+    const model = map[modelString] || 'gpt-6.1-sol';
+    const parts = [{ text: message || 'Проанализируй это.' }];
 
-    const modelName = modelMap[modelString] || 'gpt-6.1-sol';
-
-    const currentParts = [{ text: message || 'Проанализируй это.' }];
-
-    if (images && images.length > 0) {
-      for (const img of images) {
-        currentParts.push({ inlineData: { mimeType: 'image/jpeg', data: img } });
-      }
-    }
-
-    if (files && files.length > 0) {
+    if (images?.length) images.forEach(img => parts.push({ inlineData: { mimeType: 'image/jpeg', data: img } }));
+    if (files?.length) {
       for (const f of files) {
         try {
-          const pdfData = await pdf(Buffer.from(f.data, 'base64'));
-          currentParts.push({
-            text: `\n[Содержимое файла ${f.name}]:\n${pdfData.text}`
-          });
+          const p = await pdf(Buffer.from(f.data, 'base64'));
+          parts.push({ text: `\n[Файл ${f.name}]:\n${p.text}` });
         } catch (e) {}
       }
     }
 
-    const finalAnswer = await callAI(apiKey, modelName, history, currentParts, systemPrompt);
-    res.json({ answer: finalAnswer });
-  } catch (error) {
-    console.error(error);
-    res.json({ answer: 'Ошибка сервера: ' + error.message });
+    const answer = await callAI(apiKey, model, history, parts, systemPrompt);
+    res.json({ answer });
+  } catch (e) {
+    console.error(e);
+    res.json({ answer: 'Ошибка сервера: ' + e.message });
   }
 });
 
